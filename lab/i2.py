@@ -320,9 +320,10 @@ print(*[r[0] for r in sqlite3.connect('file:/var/lib/vpnctl/vpnctl.db?mode=ro', 
     for i in ids:
         il.v("recover", "--operation", i)
         il.v("recover", "--operation", i)  # powtórka niczego nie zmienia
+    il.v("ca", "sign")
     clean = il.v("audit", code=None)
-    left = [d for d in il.v("list") if d["cn"].startswith("kill") and d["effective_status"] == "active" and d["cn"] not in done]
-    rec("S03", clean == {"findings": []} and not left, "recover dwa razy: audit czysty, brak dostępu po przerwaniu", clean if clean != {"findings": []} else "")
+    left = lab.out("srv", "ls -A /var/lib/vpnctl/pending").split() + [w["cn"] for w in il.v("ca", "status")["waiting"]]
+    rec("S03", clean == {"findings": []} and not left, "recover dwa razy i ca sign: audit czysty, nic nie czeka, brak kluczy roboczych", clean if clean != {"findings": []} else "")
 
     u = user("lidka")
     cn, prof, ip = add(u, "a", "cert")
@@ -346,18 +347,15 @@ print(*[r[0] for r in sqlite3.connect('file:/var/lib/vpnctl/vpnctl.db?mode=ro', 
     r = il.v("add", "pelny", "--device=x", "--auth=cert", code=None)
     lab.sh("srv", "umount /run/vpnctl/export")
     act = [d for d in il.v("list") if d["cn"] == "pelny-x" and d["effective_status"] == "active"]
-    ops = [t for c, t in il.findings(code=None) if c == "operation_incomplete"]
-    for i in ops:
-        il.v("recover", "--operation", i)
-    rec("S04", r.get("code") == 5 and not act and len(ops) == 1 and il.v("audit", code=None) == {"findings": []}, "brak miejsca na profil: błąd, brak dostępu, recover porządkuje", r.get("error"))
+    il.v("ca", "sign")
+    now = [d for d in il.v("list") if d["cn"] == "pelny-x" and d["effective_status"] == "active"]
+    rec("S04", r.get("code") == 5 and not act and now and il.v("audit", code=None) == {"findings": []}, "brak miejsca na profil: błąd, brak dostępu, ca sign kończy wydanie", r.get("error"))
 
-    lab.sh("srv", "mv /var/lib/vpnctl/ca /var/lib/vpnctl/ca.off")
-    il.v("device", "remove", cn, "--yes", code=6)
-    il.denied("P02", "CA niedostępna: dostęp odebrany od razu", cn, prof, {}, "device_unknown")
-    f = [c for c, _ in il.findings()]
-    lab.sh("srv", "mv /var/lib/vpnctl/ca.off /var/lib/vpnctl/ca")
-    il.v("crl", "update")
-    rec("P02", "revocation_pending" in f and il.v("audit", code=None) == {"findings": []}, "crl update zamyka oczekujące odwołanie", sorted(set(f)))
+    il.v("device", "remove", cn, "--yes", sign=False)
+    il.denied("P02", "bez hasła CA: dostęp odebrany od razu", cn, prof, {}, "device_unknown")
+    f = [x["cn"] for x in il.v("ca", "status")["revocations_waiting"]]
+    il.v("ca", "sign")
+    rec("P02", f == [cn] and not il.v("ca", "status")["revocations_waiting"] and il.v("audit", code=None) == {"findings": []}, "ca sign zamyka oczekujące unieważnienie", f)
     il.denied("P02", "po synchronizacji CRL", cn, prof, {}, "revoked")
 
     lab.sh("srv", "cp -p /etc/vpnctl/vpnctl.conf /root/vpnctl.conf.bak")
@@ -374,9 +372,9 @@ def crl_faults():
     gone, gprof, _ = add(u, "b", "cert")
     il.v("device", "remove", gone, "--yes")
     p, w = "/etc/openvpn/certificates/crl.pem", "/run/crltest"
-    expired = f"""set -e; rm -rf {w}; mkdir {w}; cp /var/lib/vpnctl/ca/index.txt /var/lib/vpnctl/ca/index.txt.attr {w}
-printf '[ca]\ndefault_ca=d\n[d]\ndatabase={w}/index.txt\ncertificate=/var/lib/vpnctl/ca/ca.crt\nprivate_key=/var/lib/vpnctl/ca/private/ca.key\ndefault_md=sha256\n' > {w}/c
-openssl ca -config {w}/c -gencrl -crl_lastupdate 20260101000000Z -crl_nextupdate 20260102000000Z -out {w}/crl 2>/dev/null
+    expired = f"""set -e; rm -rf {w}; mkdir {w}; : > {w}/index.txt
+printf '[ca]\ndefault_ca=d\n[d]\ndatabase={w}/index.txt\ncertificate=/var/lib/vpnctl/ca/ca.crt\nprivate_key=/var/lib/vpnctl/ca/ca.key\ndefault_md=sha256\n' > {w}/c
+openssl ca -config {w}/c -passin file:/root/ca.pass -gencrl -crl_lastupdate 20260101000000Z -crl_nextupdate 20260102000000Z -out {w}/crl 2>/dev/null
 cat {w}/crl > {p}; rm -rf {w}"""
     for what, cmd, code, proof in (("usunięta", f"rm {p}", "crl_invalid", "crl_unavailable"),
                                    ("nieczytelna", f"chown root:root {p}; chmod 000 {p}", None, "crl_unavailable|certificate CRL"),
@@ -388,9 +386,9 @@ cat {w}/crl > {p}; rm -rf {w}"""
         m = re.search(proof, " ".join(d) + j)
         f = [c for c, _ in il.findings(code=None)] if il.v("audit", code=None) != {"findings": []} else []
         rec("A08", r["ip"] is None and "ok" not in d and bool(m) and (code or "permissions") in f, f"CRL {what}: nowa sesja odrzucona, audit zgłasza", f"{r['state']} | {m and m[0]} | {f}")
-        il.v("crl", "update")
+        il.v("ca", "sign")
         ok = il.v("audit", code=None) == {"findings": []}
-        il.allowed("A08", f"CRL {what}: po crl update działa" + ("" if ok else " (audit NIE jest czysty)"), cn, prof, {}, ip)
+        il.allowed("A08", f"CRL {what}: po ca sign działa" + ("" if ok else " (audit NIE jest czysty)"), cn, prof, {}, ip)
         if not ok:
             rec("A08", False, "audit po naprawie", "")
     il.denied("A08", "odwołany certyfikat nadal odrzucany po naprawach", gone, gprof, {}, "revoked")
@@ -404,7 +402,7 @@ def restart_and_rights():
     timer = lab.out("srv", "systemctl is-active vpnctl-export-clean.timer", check=False).strip()
     rec("P03*", gone and timer == "active", "profil po terminie usunięty przez usługę, timer aktywny")
     who = lambda user_, path: lab.sh("srv", f"runuser -u {user_} -- test -r {path}", check=False).returncode == 0
-    r = {f"{x}:{p}": who(x, p) for x in ("vpn-svc", "vpn-auth", "nobody") for p in ("/var/lib/vpnctl/vpnctl.db", "/var/lib/vpnctl/ca/private/ca.key", "/etc/openvpn/private/server.key", "/etc/vpnctl/vpnctl.conf")}
+    r = {f"{x}:{p}": who(x, p) for x in ("vpn-svc", "vpn-auth", "nobody") for p in ("/var/lib/vpnctl/vpnctl.db", "/var/lib/vpnctl/ca/ca.key", "/etc/openvpn/private/server.key", "/etc/vpnctl/vpnctl.conf")}
     r |= {f"{x}:{p}": who(x, p) for x in ("vpn-svc", "nobody") for p in ("/var/lib/vpn-auth/passwords", "/var/lib/vpn-auth/totp", "/etc/openvpn/vpnctl-policy")}
     rec("S01*", not any(r.values()), "konta usług i zwykły użytkownik nie czytają bazy, kluczy i sekretów", [k for k, v in r.items() if v] or f"{len(r)} prób")
     from vpnlab import run

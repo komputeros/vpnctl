@@ -20,11 +20,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "vpnctl-lab"
-ROLES = ("srv", "c1", "c2")
+BASE = ("srv", "c1", "c2")
+ROLES = (*BASE, "ca")  # ca: osobna maszyna CA, tworzona tylko na potrzeby lab-i3 i lab-guide
 NET = "10.203.47"
 SERVER_CN = "vpnctl-lab-server"
 PACKAGES = {
-    "srv": ["openvpn", "easy-rsa", "openssl", "python3", "libpam-google-authenticator", "qrencode", "nftables", "iputils-ping"],
+    "srv": ["openvpn", "openssl", "python3", "libpam-google-authenticator", "qrencode", "nftables", "iputils-ping"],
+    "ca": ["openssl", "python3"],
     "client": ["openvpn", "python3", "iputils-ping"],
 }
 
@@ -125,7 +127,7 @@ class Lab:
         raise LabError(f"{self.name(role)}: brak sieci")
 
     def packages(self, role):
-        pk = " ".join(PACKAGES["srv" if role == "srv" else "client"])
+        pk = " ".join(PACKAGES.get(role) or PACKAGES["client"])
         self.sh(role, f"""set -e
 export DEBIAN_FRONTEND=noninteractive
 if ! dpkg-query -W {pk} >/dev/null 2>&1; then
@@ -170,7 +172,7 @@ fi""", timeout=580)
 
 
 class PKI:
-    """Jednorazowa testowa CA na hoście. Adapter Easy-RSA należy do etapu I3."""
+    """Jednorazowa testowa CA na hoście dla L1 i L2, niezależna od kodu vpnctl."""
 
     def __init__(self, d):
         self.d = Path(d)

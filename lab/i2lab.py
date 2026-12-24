@@ -10,11 +10,20 @@ from authlab import AUTHD, totp
 from vpnlab import REPO, LabError
 
 OLD = """# Po jednej: brak jednej jednostki zatrzymałby całe polecenie
-for u in openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-export-clean.timer vpnctl-crl-update.timer; do
+for u in openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-export-clean.timer vpnctl-monitor.timer vpnctl-crl-update.timer; do
     systemctl disable --now $u 2>/dev/null || true
 done
-rm -rf /root/vpnctl-lab /etc/vpnctl /var/lib/vpnctl /run/vpnctl /var/lib/vpn-auth /opt/vpnctl /etc/openvpn/ccd /etc/openvpn/certificates /etc/openvpn/private /etc/openvpn/vpnctl-policy /etc/openvpn/server/vpnctl.conf
+rm -rf /etc/systemd/system/vpnctl-* /run/vpnctl-monitor /root/vpnctl-lab /etc/vpnctl /var/lib/vpnctl /run/vpnctl /var/lib/vpn-auth /opt/vpnctl /etc/openvpn/ccd /etc/openvpn/certificates /etc/openvpn/private /etc/openvpn/vpnctl-policy /etc/openvpn/server/vpnctl.conf
+systemctl daemon-reload
+systemctl reset-failed
 """
+CA_PASS = "testowe hasło urzędu"
+SIGN = {("add",), ("rekey",), ("renew",), ("auth", "set"), ("device", "remove"), ("user", "remove"), ("ca", "sign"), ("ca", "renew-server")}
+
+
+def signed(args):
+    """Polecenia, które podpisuje lokalna CA, dostają hasło z pliku roota."""
+    return [*args, "--ca-pass-file=/root/ca.pass"] if args[:1] in SIGN or args[:2] in SIGN else list(args)
 
 
 class User:
@@ -50,20 +59,22 @@ class I2Lab:
         lab.packages("srv")
         lab.sh("srv", "set -e\n" + OLD)
         root = lambda p, m=0o644: (p.read_text(), "root", "root", m)
-        src = [REPO / "install.py", *(p for d in ("src", "runtime") for p in (REPO / d).rglob("*") if p.is_file() and "__pycache__" not in p.parts)]
+        src = [REPO / "install.py", REPO / "vpnctl-ca", *(p for d in ("src", "runtime") for p in (REPO / d).rglob("*") if p.is_file() and "__pycache__" not in p.parts)]
         lab.push("srv", {f"/root/vpnctl-lab/{p.relative_to(REPO)}": root(p) for p in src} | {"/usr/local/sbin/ptydrive": root(REPO / "lab/ptydrive.py", 0o755)})
         for r in ("c1", "c2"):
             lab.push(r, {"/usr/local/sbin/labclient": root(REPO / "lab/labclient.py", 0o755)})
             lab.sh(r, "rm -f /run/vpnctl-stop-*")
+        lab.push("srv", {"/root/ca.pass": (CA_PASS + "\n", "root", "root", 0o600)})
+        lab.sh("srv", "openssl genpkey -algorithm ed25519 | openssl pkey -pubout -out /root/test-release.pub")
         # Ten sam instalator co w docs/WDROZENIE.md
-        lab.sh("srv", f"chmod -R go-w /root/vpnctl-lab; python3 -I /root/vpnctl-lab/install.py install --remote {self.srv} --local-ca")
+        lab.sh("srv", f"chmod -R go-w /root/vpnctl-lab; python3 -I /root/vpnctl-lab/install.py install --remote {self.srv} --ca local --ca-pass-file /root/ca.pass --release-key /root/test-release.pub")
         # status co 1 s służy tylko testom
         server.start(lab, lab.out("srv", "vpnctl server-config") + "status /run/openvpn-server/vpnctl.status 1\n" + extra)
 
     # --- vpnctl -----------------------------------------------------------------
-    def v(self, *args, code=0, data=None):
+    def v(self, *args, code=0, data=None, sign=True):
         """vpnctl --json. Zwraca dane, a przy oczekiwanym błędzie cały obiekt błędu."""
-        p = self.lab.sh("srv", 'exec vpnctl "$@"'.replace('"$@"', " ".join(map(quote, [*args, "--json"]))), check=False, data=data, timeout=90)
+        p = self.lab.sh("srv", 'exec vpnctl "$@"'.replace('"$@"', " ".join(map(quote, [*(signed(args) if sign else args), "--json"]))), check=False, data=data, timeout=90)
         try:
             r = json.loads(p.stdout.decode().strip().splitlines()[-1])
         except (IndexError, ValueError):
@@ -74,7 +85,7 @@ class I2Lab:
 
     def tty(self, user, *argv, code=0, pw=None, **kw):
         """vpnctl na pseudoterminalu. Nowe hasło i sekret TOTP zapamiętuje w user."""
-        r = json.loads(self.lab.sh("srv", "exec /usr/local/sbin/ptydrive", data=json.dumps({"argv": argv, "password": pw or user.pw, **kw}).encode(), timeout=90).stdout)
+        r = json.loads(self.lab.sh("srv", "exec /usr/local/sbin/ptydrive", data=json.dumps({"argv": signed(argv), "password": pw or user.pw, "ca_pass": CA_PASS, **kw}).encode(), timeout=90).stdout)
         if code is not None and r["code"] != code:
             raise LabError(f"vpnctl {' '.join(argv)}: kod {r['code']} zamiast {code}: {r['out'][-400:]}")
         if r["secret"] and r["code"] == 0:

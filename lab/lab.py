@@ -3,15 +3,15 @@
 import argparse
 import sys
 
-from vpnlab import ROLES, Lab, LabError, parallel
+from vpnlab import BASE, ROLES, Lab, LabError, parallel
 
 
 def up(a):
     lab = Lab.pick(a.id) if a.id or (Lab.list_ids() and not a.new) else Lab.create(a.image)
     print(f"lab {lab.id} ({lab.meta['image']})", flush=True)
     lab.launch("srv")  # pierwszy pobiera obraz, reszta korzysta z pamięci podręcznej
-    parallel(lab.launch, ROLES[1:])
-    parallel(lab.packages, ROLES)
+    parallel(lab.launch, BASE[1:])
+    parallel(lab.packages, BASE)
     check(a, lab)
 
 
@@ -27,8 +27,8 @@ echo "wirtualizacja: $(systemd-detect-virt); uid 0 -> $(awk 'NR==1{{print $2}}' 
 test -c /dev/net/tun
 ip tuntap add dev vpnprobe0 mode tun; ip tuntap del dev vpnprobe0 mode tun; echo "TUN: OK"
 ping -c1 -W2 {srv} >/dev/null; echo "serwer {srv}: osiągalny"
-dpkg-query -W openvpn easy-rsa openssl python3 libpam-google-authenticator 2>/dev/null | tr '\\t' ' ' || true""")
-    for role, text in zip(ROLES, parallel(one, ROLES)):
+dpkg-query -W openvpn openssl python3 libpam-google-authenticator 2>/dev/null | tr '\\t' ' ' || true""")
+    for role, text in zip(BASE, parallel(one, BASE)):
         print(f"[{lab.name(role)}]\n{text}", end="")
 
 

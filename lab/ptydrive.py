@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Uruchamiany W KONTENERZE SERWERA. Prowadzi vpnctl na prawdziwym pseudoterminalu, jak administrator.
 
-Wejście (stdin, JSON): argv, password, answers ([fragment pytania, odpowiedź], zużywane po kolei),
+Wejście (stdin, JSON): argv (albo cmd z całym poleceniem), password, ca_pass, answers ([fragment pytania, odpowiedź], zużywane po kolei),
 menu (etykiety kolejnych pozycji). Wyjście: code, out, secret, step. Dane są syntetyczne.
 """
 import base64
@@ -27,13 +27,16 @@ req = json.load(sys.stdin)
 answers, labels = list(req.get("answers", [])), list(req.get("menu", []))
 pid, fd = pty.fork()
 if pid == 0:
-    os.execv("/usr/local/sbin/vpnctl", ["vpnctl", *req["argv"]])
+    cmd = req.get("cmd") or ["/usr/local/sbin/vpnctl", *req["argv"]]
+    os.execvp(cmd[0], cmd)
 out, pos, res, end = "", 0, {"secret": None, "step": None}, time.time() + req.get("timeout", 45)
 
 
 def reply(new):
     """Odpowiedź na pytanie, które stoi na końcu ekranu, albo None."""
     q = new.rsplit("\n", 1)[-1]
+    if "asło CA" in q:
+        return req["ca_pass"]
     if "hasło VPN" in q or "Powtórz hasło" in q:
         return req["password"]
     if "Kod z aplikacji" in q:

@@ -6,15 +6,15 @@ import re
 import subprocess
 import sys
 
-from i2lab import I2Lab
-from vpnlab import ROLES, Lab, LabError, parallel
+from i2lab import CA_PASS, I2Lab
+from vpnlab import BASE, Lab, LabError, parallel
 
 
 def prepare(a, lab):
     lab.exclusive()
-    parallel(lab.launch, ROLES)
+    parallel(lab.launch, BASE)
     I2Lab(lab).deploy()
-    print(f"vpnctl {lab.out('srv', 'vpnctl --version').split()[-1]} gotowy w {lab.name('srv')}. Dalej: make lab-menu ID={lab.id}")
+    print(f"vpnctl {lab.out('srv', 'vpnctl --version').split()[-1]} gotowy w {lab.name('srv')}. Hasło testowej CA: {CA_PASS}. Dalej: make lab-menu ID={lab.id}")
 
 
 def menu(a, lab):
