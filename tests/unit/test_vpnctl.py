@@ -64,6 +64,9 @@ class FakeCA:
 
     index = pki.EasyRsaCA.index
 
+    def adopt(self):
+        pass
+
     @property
     def pki(self):
         return self.d
@@ -454,6 +457,63 @@ class StaleLock(unittest.TestCase):
             with o.lock(timeout=0.2):
                 pass
             self.assertEqual(pki.HELD, [])
+
+
+class TornCA(unittest.TestCase):
+    """Baza CA przerwana w każdym punkcie podmiany plików przez openssl ca. Układ katalogu jak w Easy-RSA."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.d = Path(t.name) / "ca"
+        for x in ("reqs", "issued", "certs_by_serial", "private"):
+            (self.d / x).mkdir(parents=True)
+        d = self.d
+        (d / "index.txt").touch()
+        (d / "serial").write_text("01\n")
+        (d / "c.cnf").write_text(f"[ca]\ndefault_ca=d\n[d]\ndatabase={d}/index.txt\nserial={d}/serial\nnew_certs_dir={d}/certs_by_serial\ncertificate={d}/ca.crt\n"
+                                 f"private_key={d}/private/ca.key\ndefault_md=sha256\ndefault_days=5\nunique_subject=no\npolicy=p\n[p]\ncommonName=supplied\n[req]\ndistinguished_name=dn\n[dn]\n")
+        pki.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", d / "private/ca.key", "-out", d / "ca.crt",
+                 "-subj", "/CN=test", "-config", d / "c.cnf"])
+        self.sign("d1-1-aa", "a-x", True)
+        self.before = {n: (d / n).read_bytes() for n in ("index.txt", "index.txt.attr", "serial")}
+        self.sign("d2-1-bb", "b-x", False)
+        self.after = {n: (d / n).read_bytes() for n in self.before}
+
+    def sign(self, name, cn, issued):
+        d, w = self.d, self.d / "w"
+        w.mkdir(exist_ok=True)
+        (d / f"reqs/{name}.req").write_bytes(pki.new_key_and_csr(w, cn)[1])
+        pki.run(["openssl", "ca", "-batch", "-notext", "-config", d / "c.cnf", "-in", d / f"reqs/{name}.req", "-out", d / f"issued/{name}.crt"])
+        if not issued:
+            (d / f"issued/{name}.crt").unlink()
+
+    def test_every_point(self):
+        order = ("serial", "index.txt", "index.txt.attr")
+        # Każdy plik: stary jest na miejscu, zniknął albo jest już nowy. Podmiana idzie po kolei.
+        for i in range(3):
+            for state in ("old", "gone"):
+                with self.subTest(file=order[i], state=state):
+                    for j, n in enumerate(order):
+                        f, new = self.d / n, self.d / f"{n}.new"
+                        f.unlink(missing_ok=True), new.unlink(missing_ok=True)
+                        (f if j < i else new).write_bytes(self.after[n])
+                        if j > i or j == i and state == "old":
+                            f.write_bytes(self.before[n])
+                    (self.d / "issued/d2-1-bb.crt").unlink(missing_ok=True)
+                    ca = pki.EasyRsaCA(self.d)
+                    self.assertTrue(ca.available())
+                    ca.adopt()
+                    ca.adopt()
+                    self.assertEqual((self.d / "index.txt").read_bytes(), self.after["index.txt"])
+                    self.assertTrue(all((self.d / n).exists() for n in order))
+                    self.assertEqual(pki.inspect(ca.issued("d2-1-bb"))["cn"], "b-x")
+
+    def test_unfinished_new_index_is_ignored(self):
+        for body in (self.before["index.txt"] + b"V\t2712", self.before["index.txt"] + b"V\t271224211216Z\t\t7777\tunknown\t/CN=z\n"):
+            (self.d / "index.txt.new").write_bytes(body)
+            pki.EasyRsaCA(self.d).repair()
+            self.assertEqual((self.d / "index.txt").read_bytes(), self.after["index.txt"])
 
 
 class Interrupted(Base):

@@ -503,6 +503,8 @@ class Operations:
                 remove_file(f)
         for w in p.work.glob("*") if p.work.exists() else ():
             shutil.rmtree(w)
+        if self.ca.available():
+            self.ca.adopt()
 
     def recover(self, op_id):
         """Doprowadza przerwaną operację do bezpiecznego stanu. Nigdy nie przywraca dostępu."""

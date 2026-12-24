@@ -305,8 +305,8 @@ def serial_failures():
     t0 = time.time()
     il.v("add", "miara", "--device=x", "--auth=cert")
     full = time.time() - t0
-    for i in range(8):  # SIGKILL w różnych chwilach, od startu do publikacji
-        delay = full * (i + 2) / 10
+    for i in range(20):  # SIGKILL w różnych chwilach, od startu do publikacji
+        delay = full * (i + 4) / 24
         lab.sh("srv", f"timeout -s KILL {delay:.2f} vpnctl add kill{i} --device=x --auth=cert >/dev/null 2>&1", check=False)
     f = il.findings(code=None) if il.v("audit", code=None) != {"findings": []} else []
     ids = [t for c, t in f if c == "operation_incomplete"]

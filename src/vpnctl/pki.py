@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import VpnctlError
-from .config import remove_file
+from .config import remove_file, write_file
 
 EASYRSA = "/usr/share/easy-rsa"
 # Deskryptor blokady vpnctl dziedziczą procesy CA: osierocone podpisywanie trzyma ją do końca
@@ -101,6 +101,7 @@ class EasyRsaCA:
         lock = self.pki / "lock.file"
         if lock.exists() and not alive(lock.read_text().strip()):
             remove_file(lock)
+        self.repair()
         return run([f"{EASYRSA}/easyrsa", "--batch", *a], env=self._env() | env, cwd=self.pki.parent, timeout=60)
 
     def init(self, name, days=3650):
@@ -109,7 +110,39 @@ class EasyRsaCA:
         os.chmod(self.pki, 0o700)
 
     def available(self):
-        return os.access(self.pki / "private/ca.key", os.R_OK) and os.access(self.pki / "index.txt", os.W_OK)
+        return os.access(self.pki / "private/ca.key", os.R_OK) and any(os.access(self.pki / f, os.W_OK) for f in ("index.txt", "index.txt.new"))
+
+    def repair(self):
+        """Dokańcza podmianę bazy CA przerwaną w środku openssl ca. Wywołuj pod blokadą vpnctl.
+
+        OpenSSL zapisuje najpierw serial.new, index.txt.new i certyfikat, a dopiero potem podmienia pliki.
+        """
+        idx, new = self.pki / "index.txt", self.pki / "index.txt.new"
+        if new.exists():
+            old, nxt = idx.read_bytes() if idx.exists() else b"", new.read_bytes()
+            extra = nxt[len(old):].decode(errors="replace").splitlines() if nxt.startswith(old) else []
+            complete = nxt.endswith(b"\n") and all((self.pki / "certs_by_serial" / f"{line.split(chr(9))[3]}.pem").exists() for line in extra)
+            if not idx.exists() or extra and complete:
+                os.replace(new, idx)
+        for name in ("index.txt.attr", "serial"):
+            for src in (f"{name}.new", f"{name}.old"):
+                if not (self.pki / name).exists() and (self.pki / src).exists():
+                    os.replace(self.pki / src, self.pki / name)
+
+    def adopt(self):
+        """Certyfikat podpisany tuż przed przerwaniem wraca do issued/, żeby recover mógł go odwołać."""
+        self.repair()
+        rows = [line.split("\t") for line in (self.pki / "index.txt").read_text().splitlines()]
+        for req in sorted((self.pki / "reqs").glob("d*.req")):
+            out = self.pki / "issued" / f"{req.stem}.crt"
+            if out.exists():
+                continue
+            cn = run(["openssl", "req", "-in", req, "-noout", "-subject", "-nameopt", "RFC2253"]).decode().strip().partition("CN=")[2]
+            pub = run(["openssl", "req", "-in", req, "-noout", "-pubkey"])
+            for f in rows:
+                pem = self.pki / "certs_by_serial" / f"{f[3]}.pem"
+                if f[0] == "V" and f[5] == f"/CN={cn}" and pem.exists() and run(["openssl", "x509", "-in", pem, "-noout", "-pubkey"]) == pub:
+                    write_file(out, pem.read_bytes())
 
     def certificate(self):
         return (self.pki / "ca.crt").read_bytes()
@@ -138,6 +171,8 @@ class EasyRsaCA:
     def revoke(self, ca_name, reason):
         if not (self.pki / "issued" / f"{ca_name}.crt").exists():
             return  # już odwołany: Easy-RSA przenosi plik do revoked/
+        if self.index().get(inspect(self.issued(ca_name))["serial"]) == "R":
+            return  # przerwane między odwołaniem a przeniesieniem pliku
         verb = "revoke-issued" if b"revoke-issued" in self.cmd("help") else "revoke"
         self.cmd(verb, ca_name, reason)
 
