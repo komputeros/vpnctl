@@ -44,7 +44,7 @@ class Term:
     """Polecenia na pseudoterminalu w kontenerze, z konta user."""
 
     def __init__(self, lab, role, user, script):
-        shell = ["sh", "-c", script] if user == "root" else ["su", "-", user, "-c", script]
+        shell = ["sh", "-c", script] if user == "root" else ["su", "-P", "-", user, "-c", script]
         self.out, self.pos = "", 0
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
@@ -105,7 +105,7 @@ def main():
     prep = "command -v cloud-init >/dev/null && cloud-init status --wait >/dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get -q update >/dev/null && apt-get -qy install "
     parallel(lambda x: lab.sh(x[0], x[1], timeout=300), (
         ("srv", prep + "openssh-server >/dev/null; mkdir -p /etc/ssh/sshd_config.d; echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/00-lab.conf; systemctl restart ssh"),
-        ("c1", prep + f"openssh-client sudo iputils-ping adduser >/dev/null; adduser --disabled-password --gecos '' operator >/dev/null; adduser operator sudo >/dev/null; echo 'operator ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/lab; chmod 440 /etc/sudoers.d/lab; echo '{srv} {HOST}' >> /etc/hosts")))
+        ("c1", "set -e; " + prep + f"openssh-client sudo iputils-ping adduser >/dev/null; adduser --disabled-password --gecos '' pracownik >/dev/null; adduser pracownik sudo >/dev/null; echo 'pracownik ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/lab; chmod 440 /etc/sudoers.d/lab; echo '{srv} {HOST}' >> /etc/hosts")))
     clean = lab.sh("srv", "dpkg-query -W openvpn easy-rsa; id vpnadmin; id vpn-svc", check=False)
     say(clean.returncode != 0 and b"openvpn\t" not in clean.stdout, "serwer jest czysty: bez openvpn, kont i vpnctl")
     steps = [(m[1], m[2], m[4].strip(), DOC[:m.start()].rsplit("\n## ", 1)[1].split("\n")[0]) for m in STEP.finditer(DOC)]
@@ -116,13 +116,13 @@ def main():
         if text == "make release":
             p = subprocess.run(["make", "-s", "release"], cwd=REPO, capture_output=True, text=True)
             state["sum"] = p.stdout.split()[0] if p.returncode == 0 else None
-            lab.sh("c1", "install -d -o operator -g operator /home/operator/dist")
+            lab.sh("c1", "install -d -o pracownik -g pracownik /home/pracownik/dist")
             for f in (REPO / "dist").glob("vpnctl-0.3.0.tar.gz*"):
-                lab.push("c1", {f"/home/operator/dist/{f.name}": (f.read_bytes(), "operator", "operator", 0o644)})
+                lab.push("c1", {f"/home/pracownik/dist/{f.name}": (f.read_bytes(), "pracownik", "pracownik", 0o644)})
             say(p.returncode == 0, name + " (na hoście)", p.stdout + p.stderr)
             continue
         role = "srv" if host == "SERWER" else "c1"
-        user = "root" if who == "root" else "vpnadmin" if role == "srv" else "operator"
+        user = "root" if who == "root" else "vpnadmin" if role == "srv" else "pracownik"
         if text == "sudo reboot":
             Term(lab, role, user, text).pump(20)
             time.sleep(4)
@@ -185,7 +185,7 @@ def pump_quiet(t):
 
 def relogin(lab, what):
     time.sleep(31)  # limit prób modułu TOTP
-    t = Term(lab, "c1", "operator", "sudo openvpn --config anna-laptop.ovpn")
+    t = Term(lab, "c1", "pracownik", "sudo openvpn --config anna-laptop.ovpn")
     ok = t.pump(60, "Initialization Sequence Completed")
     say(ok and lab.sh("c1", "ping -c2 -W2 10.203.47.1", check=False).returncode == 0, what, t.out)
     os.write(t.fd, b"\x03")
