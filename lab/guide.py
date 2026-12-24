@@ -78,6 +78,7 @@ class Term:
                 return False
             self.out += part.decode(errors="replace").replace("\r", "")
             tail = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", self.out[self.pos:].rsplit("\n", 1)[-1])
+            tail = tail.replace("(press TAB for no echo) ", "")  # klient pyta przez systemd-ask-password
             if tail and (x := self.answer(tail)) is not None:
                 self.pos = len(self.out)
                 time.sleep(0.2)
