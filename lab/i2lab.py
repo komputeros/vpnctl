@@ -25,7 +25,7 @@ class User:
         while True:
             now = int(time.time()) // 30
             with self.lock:
-                for s in (now, now + 1, now - 1):
+                for s in (now, now + 1):  # kod z poprzedniego kroku mógłby wygasnąć w drodze
                     if s not in self.used:
                         self.used.add(s)
                         return totp(self.secret, s)

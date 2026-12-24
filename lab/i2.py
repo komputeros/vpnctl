@@ -434,7 +434,7 @@ def main_part():
 
 def token_part():
     """Skrócenie i wydłużenie ważności tokenu na żywych sesjach oraz A10. reneg-sec 60 tylko w teście."""
-    il.deploy("reneg-sec 60 60\n")
+    il.deploy("reneg-sec 60 60\nhand-window 20\ntran-window 20\n")
     a, b, c, d = user("ola"), user("piotr"), user("rafal"), user("sonia")
     A, B = add(a, "a", "cert-pass"), add(b, "b", "cert-totp")
     C, D = add(c, "c", "cert"), add(d, "d", "cert-pass-totp")

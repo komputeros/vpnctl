@@ -90,12 +90,12 @@ install -d -m 0755 /usr/local/libexec/vpnctl /etc/systemd/system/openvpn-server@
         server.start(lab, server.BASE_CONF + AUTH_CONF + extra)
 
     def code(self, login):
-        """Świeży, nieużyty kod. Okno 3 dopuszcza sąsiednie kroki, więc rzadko trzeba czekać."""
+        """Świeży, nieużyty kod. Okno 3 dopuszcza następny krok, więc rzadko trzeba czekać."""
         u = self.users[login]
         while True:
             now = int(time.time()) // 30
             with self.lock:
-                for s in (now, now + 1, now - 1):
+                for s in (now, now + 1):  # kod z poprzedniego kroku mógłby wygasnąć w drodze
                     if s not in u["used"]:
                         u["used"].add(s)
                         return totp(u["totp"], s)
