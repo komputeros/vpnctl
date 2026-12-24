@@ -147,10 +147,11 @@ fi""", timeout=580)
         self.sh(role, "tar -C / --no-overwrite-dir --same-owner -xpf -", data=buf.getvalue())
 
     def destroy(self):
-        for role in ROLES:
-            if self.exists(role):
-                self.verify(role)
-                run(["lxc", "delete", "--force", f"local:{self.name(role)}"], timeout=120)
+        roles = [r for r in ROLES if self.exists(r)]
+        for role in roles:  # najpierw wszystkie, żeby niezgodność nie zostawiła labu w połowie
+            self.verify(role)
+        for role in roles:
+            run(["lxc", "delete", "--force", f"local:{self.name(role)}"], timeout=120)
         shutil.rmtree(self.dir)
 
     @property

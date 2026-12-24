@@ -44,7 +44,7 @@ Pomiar z `reneg-sec 20`, `hand-window 10`, `tran-window 10`:
 | cert | Działa, polityka sprawdzana ponownie | Działa, polityka sprawdzana ponownie |
 | cert-pass, hasło zapamiętane przez klienta | Działa, ale przerwa około 10 s | Działa bez zauważalnej przerwy |
 | TOTP, kod zapamiętany przez klienta | **Rozłączenie**, bo kod jest jednorazowy | Działa bez pytania |
-| TOTP, `auth-nocache` | Klient pyta o nowy kod przy każdej renegocjacji | Działa bez pytania |
+| TOTP, `auth-nocache` | Klient pyta o nowy kod przy każdej renegocjacji. Kod z tego samego 30-sekundowego kroku jest odrzucany | Działa bez pytania |
 
 Domyślny `reneg-sec` to 3600 s, więc bez tokenów użytkownik TOTP podawałby kod co godzinę albo tracił połączenie.
 
