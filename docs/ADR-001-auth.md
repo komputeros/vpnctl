@@ -25,7 +25,7 @@ W teście z `auth-user-pass-optional` wtyczka odrzuciła klienta `cert` bez dany
 
 ## Brak lub uszkodzenie CRL
 
-Uszkodzoną, pustą, nieczytelną i wygasłą listę odrzuca sam OpenVPN: nowe połączenia nie przechodzą weryfikacji certyfikatu. Gdy pliku **brakuje**, OpenVPN tylko ostrzega i dalej używa listy z pamięci. Dlatego `vpnctl-authd` przed każdą decyzją sprawdza, czy plik istnieje i ma format CRL. `vpnctl audit` zgłasza każdy z tych stanów, a `vpnctl crl update` odtwarza listę.
+Uszkodzoną, pustą, nieczytelną i wygasłą listę odrzuca sam OpenVPN: nowe połączenia nie przechodzą weryfikacji certyfikatu. Gdy pliku **brakuje**, OpenVPN tylko ostrzega i dalej używa listy z pamięci. Dlatego `vpnctl-authd` przed każdą decyzją sprawdza, czy plik istnieje i ma format CRL. `vpnctl audit` zgłasza każdy z tych stanów, a nowy podpis CA odtwarza listę (`vpnctl ca sign` albo eksport i import, zobacz [ADR-002](ADR-002-ca-i-wydania.md)).
 
 ## Hasła i TOTP
 

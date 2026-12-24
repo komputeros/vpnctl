@@ -60,7 +60,7 @@ def now():
 class Registry:
     def __init__(self, path, actor="system", release="dev", create=False, timeout=10):
         if not create and not os.path.exists(path):
-            raise VpnctlError("Rejestr nie istnieje. Uruchom najpierw vpnctl init.", 4)
+            raise VpnctlError("Rejestr nie istnieje. Tworzy go instalator.", 4)
         self.actor, self.release = actor, release
         self.db = sqlite3.connect(path, timeout=timeout, isolation_level=None)
         self.db.row_factory = sqlite3.Row

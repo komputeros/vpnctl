@@ -323,6 +323,14 @@ W laboratorium rolę CA może pełnić odizolowany katalog na hoście poza repoz
 - CRL sprawdzaj przed publikacją pod kątem podpisu, wystawcy, terminów, numeru i braku utraty odwołań. Aktualizuj atomowo. Sprawdź odczyt przez vpn-svc po obniżeniu praw. Dodatkowo wymuś odmowę nowych prób przy braku lub niepoprawności CRL w czasie działania. Sam test startowy usługi nie wystarcza. Przetestuj brak CRL po uruchomieniu, uszkodzenie, zły podpis i wygaśnięcie.
 - Eksport tylko w prywatnym katalogu runtime, automatyczne usuwanie przez timer i przy błędzie. Sprawdź pliki robocze i kopie Easy-RSA inline. Po usunięciu klucza export nie może obiecywać identycznego profilu. Dla cert bez hasła plik stanowi kompletne poświadczenie. Przekazuj przez uwierzytelniony kanał do konkretnego odbiorcy. TOTP rejestruj oddzielnie. Brak automatycznej wysyłki e-mail i publicznego serwera pobrań.
 
+**Decyzje z 24.12.2026** (szczegóły w [ADR-002](docs/ADR-002-ca-i-wydania.md)), nadrzędne wobec tekstu powyżej:
+
+- Dwa wspierane warianty, wybierane jawnie przy instalacji: CA na osobnej maszynie (zalecany) albo na serwerze VPN. Wspólny kod, różni się tylko miejsce podpisu. Klucz CA zawsze z hasłem.
+- Zasada, że klucz CA nigdy nie trafia na serwer, dotyczy wariantu osobnego. Przejście z lokalnej na osobną oznacza nową CA i nowe profile.
+- Po wymianie klucza stary profil przestaje działać od razu, bez okresu przejściowego.
+- TOTP mają też osoby zdalne: QR do pliku, włączenie po potwierdzeniu kodem. Administrator dostarcza go sam, vpnctl niczego nie wysyła.
+- Podpis bez Easy-RSA, wprost przez openssl.
+
 ## 9. Etap I4 — instalacja, aktualizacja i szybka iteracja
 
 Przygotuj docelowe cele Makefile lub równoważne polecenia lab. Poniższe nazwy określają oczekiwany interfejs, nie istnieją jeszcze w repozytorium.
@@ -433,9 +441,9 @@ Dla Windows, Androida i iOS zapisz wersję systemu oraz OpenVPN Connect. Na każ
 - [x] L2 — decyzja o autoryzacji poparta macierzą 4 × 4 i A01–A07, zmierzona renegocjacja z TOTP, jawnie opisane ograniczenia.
 - [x] I1 — testy jednostkowe rejestru, walidacji, adresacji i kontroli praw.
 - [x] I2 — CLI i menu, trwałe operacje, zarządzanie klientami, sesjami oraz automatyczne testy.
-- [ ] I3 — cały cykl życia certyfikatu i profilu, separacja CA i odtworzenie po awarii.
-- [ ] I4 — wydanie, instalacja na czystych kontenerach wspieranych systemów, powtórne wdrożenie i rollback, końcowy test klienta na hoście uruchomiony przez użytkownika.
-- [ ] I5 — audyt, Zabbix, kopie, test odtworzenia i raport wpływu na hosta.
+- [x] I3 — cały cykl życia certyfikatu i profilu, separacja CA i odtworzenie po awarii.
+- [ ] I4 — zrobione: podpisane wydanie, instalacja na czystych kontenerach, aktualizacja i rollback. Zostaje: S08 i końcowy test klienta na hoście uruchomiony przez użytkownika.
+- [ ] I5 — zrobione: status.json, alarmy, kopia i odtworzenie według instrukcji. Zostaje: szablon Zabbix, próba odtworzenia ze starszej kopii, kopie, test odtworzenia i raport wpływu na hosta.
 - [ ] Pilotaż — osobna tabela dla Windows, Androida i iOS. Brak testów mobilnych nie blokuje zakończenia pracy laboratoryjnej, ale ogranicza deklarowany zakres zgodności.
 - [ ] Przekazanie — README, instrukcja administratora, instalacji, użytkownika i wycofania, przykładowa konfiguracja bez sekretów, raport testów i lista otwartych ryzyk.
 

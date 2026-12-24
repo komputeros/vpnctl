@@ -181,11 +181,11 @@ def switch(a, paths):
     stale = [f for f in AUTHD if not FILES[f][0].exists() or FILES[f][0].read_bytes() != (HERE / f).read_bytes()]
     dropin, drop_mode = FILES["runtime/system/openvpn-dropin.conf"]
     notice = dropin.exists() and dropin.read_bytes() != (HERE / "runtime/system/openvpn-dropin.conf").read_bytes()
+    os.umask(0o022)  # konta usług muszą wejść do katalogów programu, także do nowo utworzonych nadrzędnych
     for src, (dst, mode) in FILES.items():
-        if not dst.parent.exists():
-            dst.parent.mkdir(parents=True)
-            os.chmod(dst.parent, 0o755)
+        dst.parent.mkdir(parents=True, exist_ok=True)
         config.write_file(dst, (HERE / src).read_bytes(), mode)
+    os.umask(0o077)
     if was and was != __version__:
         link("previous", was)
     link("current", __version__)

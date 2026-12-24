@@ -306,11 +306,11 @@ def serial_failures():
     t0 = time.time()
     il.v("add", "miara", "--device=x", "--auth=cert")
     full = time.time() - t0
-    for i in range(20):  # SIGKILL w różnych chwilach, od startu do publikacji
-        delay = full * (i + 4) / 24
-        lab.sh("srv", f"timeout -s KILL {delay:.2f} vpnctl add kill{i} --device=x --auth=cert >/dev/null 2>&1", check=False)
-    f = il.findings(code=None) if il.v("audit", code=None) != {"findings": []} else []
-    ids = [t for c, t in f if c == "operation_incomplete"]
+    ids = []
+    for i in range(24):  # SIGKILL w różnych chwilach, od startu do publikacji. Następne add samo kończy przerwany import.
+        delay = full * (i + 4) / 26
+        lab.sh("srv", f"timeout -s KILL {delay:.2f} vpnctl add kill{i} --device=x --auth=cert --ca-pass-file=/root/ca.pass >/dev/null 2>&1", check=False)
+        ids += [t for c, t in il.findings(code=None) if c == "operation_incomplete" and t not in ids]
     phases = lab.out("srv", """python3 -c "
 import sqlite3
 print(*[r[0] for r in sqlite3.connect('file:/var/lib/vpnctl/vpnctl.db?mode=ro', uri=True).execute(\\"SELECT phase FROM operations WHERE status='running'\\")])" """).split()
@@ -318,8 +318,8 @@ print(*[r[0] for r in sqlite3.connect('file:/var/lib/vpnctl/vpnctl.db?mode=ro', 
     done = [d for d in open_ if lab.sh("srv", f"grep -q '\"enabled\": true' /etc/openvpn/vpnctl-policy/devices/{d}.json", check=False).returncode == 0]
     rec("S03", bool(ids), "audit wskazuje operacje przerwane przez SIGKILL", f"przerwane={len(ids)} etapy={phases} ukończone={len(done)}")
     for i in ids:
-        il.v("recover", "--operation", i)
-        il.v("recover", "--operation", i)  # powtórka niczego nie zmienia
+        il.v("recover", "--operation", i, code=None)
+        il.v("recover", "--operation", i, code=None)  # powtórka niczego nie zmienia
     il.v("ca", "sign")
     clean = il.v("audit", code=None)
     left = lab.out("srv", "ls -A /var/lib/vpnctl/pending").split() + [w["cn"] for w in il.v("ca", "status")["waiting"]]

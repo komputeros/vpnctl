@@ -2,7 +2,9 @@
 
 Zarządzanie klientami OpenVPN Community: urządzenia, stałe adresy, cztery metody logowania (certyfikat, z hasłem, z kodem TOTP, z hasłem i kodem), polecenia i menu po polsku.
 
-**To prototyp po testach w kontenerach.** Nadaje się do wypróbowania i małego pilotażu. Wyniki testów i otwarte decyzje: [docs/STATUS.md](docs/STATUS.md). Projekt logowania: [docs/ADR-001-auth.md](docs/ADR-001-auth.md). Plan: [PLAN.md](PLAN.md).
+CA działa na osobnej maszynie (zalecane) albo na serwerze VPN. Wariant wybierasz przy instalacji.
+
+**Program sprawdzono w kontenerach.** Nadaje się do wypróbowania i pilotażu. Wyniki testów i otwarte decyzje: [docs/STATUS.md](docs/STATUS.md). Projekt: [logowanie](docs/ADR-001-auth.md), [CA, TOTP i wydania](docs/ADR-002-ca-i-wydania.md). Plan: [PLAN.md](PLAN.md).
 
 ## Wypróbowanie w laboratorium
 
@@ -14,7 +16,7 @@ Potrzebne: LXD dostępny bez sudo i Python 3. Wszystko dzieje się w trzech kont
    make lab-try ID=e5d914
    ```
 
-2. Otwórz menu i wybierz „Dodaj urządzenie”: login `test`, nazwa `laptop`, metoda „certyfikat + hasło”, adres i ważność puste (Enter), potem hasło co najmniej 12 znaków. `0` wychodzi z menu.
+2. Otwórz menu i wybierz „Dodaj urządzenie”: login `test`, nazwa `laptop`, metoda „certyfikat + hasło”, adres i ważność puste (Enter), potem hasło testowej CA (wypisał je `make lab-try`) i hasło VPN co najmniej 12 znaków. `0` wychodzi z menu.
 
    ```bash
    make lab-menu ID=e5d914

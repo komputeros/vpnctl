@@ -113,7 +113,7 @@ def setup():
     parallel(lab.launch, (*BASE, "ca"))
     parallel(lab.packages, (*BASE, "ca"))
     drive = {"/usr/local/sbin/ptydrive": ((REPO / "lab/ptydrive.py").read_text(), "root", "root", 0o755)}
-    lab.sh("srv", "set -e\n" + OLD)
+    lab.sh("srv", "set -e\n" + OLD + "rm -rf /usr/local/libexec\n")  # jak na czystym systemie
     lab.sh("srv", "rm -f /root/*.key /root/*.tgz /root/*.sig /root/*.json")
     lab.push("srv", drive), lab.push("ca", drive)
     for r in ("c1", "c2"):

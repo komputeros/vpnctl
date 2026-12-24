@@ -407,6 +407,8 @@ def c_doctor(a, o, t):
         test(f"program {p}", lambda p=p: bool(shutil.which(p)))
     test("program qrencode (opcjonalny)", lambda: "jest" if shutil.which("qrencode") else "brak, klucz TOTP trzeba przepisać")
     test("CA", lambda: o.ca.info() if (o.ca.kind == "local") == audit.ca_dir(o.paths) else False)
+    helper = "/usr/local/libexec/vpnctl/vpnctl-auth-helper"
+    test("pomocnik logowania dostępny dla vpn-svc", lambda: subprocess.run(["runuser", "-u", "vpn-svc", "--", "test", "-r", helper, "-a", "-x", helper], capture_output=True).returncode == 0)
     test("certyfikat serwera", lambda: f"ważny do {pki.inspect((o.paths.certs / 'server.crt').read_bytes())['not_after'][:10]}")
     test("CRL", lambda: f"ważna do {pki_summary(o.paths)['crl_next_update']}" if pki_summary(o.paths)["crl_next_update"] > now() else False)
     test("adres w profilach", lambda: o.cfg.remote or False)
