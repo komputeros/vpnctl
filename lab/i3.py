@@ -22,7 +22,7 @@ ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--id")
 args = ap.parse_args()
 lab, t_start = Lab.pick(args.id).exclusive(), time.time()
-VERSION = re.search(r'"(.+)"', (REPO / "src/vpnctl/__init__.py").read_text())[1]
+VERSION = re.search(r'__version__ = "(.+)"', (REPO / "src/vpnctl/__init__.py").read_text())[1]
 nxt = lambda n: f"{VERSION.rsplit('.', 1)[0]}.{int(VERSION.rsplit('.', 1)[1]) + n}"
 CA = "/home/vpnca/vpnctl"
 
