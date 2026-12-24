@@ -226,7 +226,7 @@ class Authenticator:
             raise Deny("otp_format")
         return password, otp
 
-    def verify_factors(self, dev, user, password, otp):
+    def verify_factors(self, dev, user, password, otp, slow):
         uid = user["id"]
         with self._user_lock(uid):  # równoległe użycie jednego kodu nie może przejść dwa razy
             self.limiter.check(dev["cn"], uid)
@@ -235,6 +235,7 @@ class Authenticator:
                     stored = (self.secrets / "passwords" / uid).read_text()
                 except OSError:
                     raise Deny("password_unavailable")
+                slow()
                 if not check_password(stored, password):
                     self.limiter.fail(dev["cn"], uid)
                     raise Deny("password_wrong")
@@ -250,8 +251,8 @@ class Authenticator:
                     self.limiter.fail(dev["cn"], uid)
                     raise Deny("totp_rejected")
 
-    def decide(self, req):
-        """Zwraca (dev, user) albo zgłasza Deny."""
+    def decide(self, req, slow=lambda: None):
+        """Zwraca (dev, user) albo zgłasza Deny. slow() zapowiada liczenie skrótu hasła."""
         dev, user = self.identify(req)
         username, password = req.get("username"), req.get("password")
         if not isinstance(username, str) or not isinstance(password, str):
@@ -269,7 +270,7 @@ class Authenticator:
             raise Deny("token_invalid")
         pw, otp = self.split_factors(dev["mode"], username, password, user["login"])
         if pw is not None or otp is not None:
-            self.verify_factors(dev, user, pw, otp)
+            self.verify_factors(dev, user, pw, otp, slow)
         if sid:
             with self.guard:
                 while len(self.tokens) >= 4096:
@@ -299,7 +300,7 @@ def handle(conn, auth, peer_uid):
             cn = req["common_name"]
         if re.fullmatch(r"[A-Za-z]{1,32}", str(req.get("session_state"))):
             state = req["session_state"]
-        dev, user = auth.decide(req)
+        dev, user = auth.decide(req, slow=lambda: conn.sendall(b"WAIT\n"))
         login, mode = user["login"], dev["mode"]
         allow, reason = True, "ok"
     except Deny as e:

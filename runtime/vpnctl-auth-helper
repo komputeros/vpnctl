@@ -3,7 +3,7 @@
 
 Przekazuje dane do vpnctl-authd przez gniazdo Unix. Na szybką odpowiedź czeka na miejscu,
 bo odroczenie przy renegocjacji wstrzymuje ruch klienta na około 10 s (docs/ADR-001-auth.md).
-Wolniejszą, czyli liczenie skrótu hasła, odracza kodem 2, żeby nie zatrzymywać innych sesji.
+Gdy demon zapowie liczenie skrótu hasła (WAIT), odracza kodem 2, żeby nie zatrzymywać innych sesji.
 Każdy błąd oznacza odmowę. Brak zapisu do auth_control_file też jest odmową, bo OpenVPN
 nie wpuszcza sesji oczekującej.
 """
@@ -29,6 +29,7 @@ def send(req):
 
 
 def answer(s):
+    """Po ewentualnym WAIT dokładnie jedna odpowiedź. Wszystko inne to odmowa."""
     s.settimeout(TIMEOUT)
     out = b""
     while len(out) < 4096:
@@ -36,7 +37,7 @@ def answer(s):
         if not part:
             break
         out += part
-    return json.loads(out) == {"allow": True}
+    return json.loads(out.removeprefix(b"WAIT\n")) == {"allow": True}
 
 
 def main():
@@ -50,7 +51,7 @@ def main():
         return 1
     req["username"], req["password"] = lines[0], lines[1]
     s = send(req)
-    if select.select([s], [], [], SYNC_WAIT)[0]:
+    if select.select([s], [], [], SYNC_WAIT)[0] and s.recv(5, socket.MSG_PEEK) != b"WAIT\n":
         return 0 if answer(s) is True else 1
     if os.fork():
         return 2

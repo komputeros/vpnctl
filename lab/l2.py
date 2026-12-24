@@ -16,6 +16,7 @@ from vpnlab import NET, PKI, Lab, LabError
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--id")
 ap.add_argument("--tokens", action="store_true", help="z auth-gen-token external-auth")
+ap.add_argument("--part", choices=["all", "tests", "measure"], default="all", help="measure uruchamiaj na nieobciążonym hoście")
 args = ap.parse_args()
 lab = Lab.pick(args.id)
 DEVICES = {
@@ -158,7 +159,7 @@ def a04_both():
     go("A04", "SCRV1: błędny base64", cn, raw(f"SCRV1:{b(pw)}:@@@"), "challenge_format")
     go("A04", "SCRV1: jawne pola", cn, raw(f"SCRV1:haslo:{otp}"), "challenge_format")
     go("A04", "cert-pass-totp: usunięte dyrektywy", cn, {}, "credentials_missing")
-    go("A04+", "cert-pass-totp: kontrola", cn, c, "ok")
+    go("A04+", "cert-pass-totp: kontrola", cn, al.creds(cn, "both"), "ok")  # pierwszy kod mógł już wygasnąć
 
 
 def a05_seq():
@@ -203,6 +204,11 @@ def a07_global():
     lab.sh("srv", "mv /root/pam.bak /etc/pam.d/vpnctl-totp")
 
     def down(what, before, after, timeout):
+        # Serwer zamyka sesję 5 s po rozłączeniu klienta; liczymy tylko sesje powstałe w czasie awarii
+        for _ in range(30):
+            if not server.sessions(lab):
+                break
+            time.sleep(0.5)
         lab.sh("srv", before)
         with ThreadPoolExecutor(2) as ex:
             rs = list(ex.map(lambda x: al.connect(x[0], x[1], al.creds(x[1], x[2]), timeout=timeout),
@@ -287,12 +293,14 @@ try:
             g()
         except Exception as e:  # błąd narzędzia to nie wynik testu
             errs.append(f"{type(e).__name__}: {e}"[:400])
-    with ThreadPoolExecutor(8) as ex:
-        list(ex.map(guarded, groups))
-    guarded(a07_global)
-    guarded(measure)
+    if args.part != "measure":
+        with ThreadPoolExecutor(5) as ex:
+            list(ex.map(guarded, groups))
+        guarded(a07_global)
+    if args.part != "tests":
+        guarded(measure)
     guarded(secrets_scan)
-    (lab.dir / f"l2{'-tokens' if args.tokens else ''}.json").write_text(json.dumps(results, ensure_ascii=False, indent=1))
+    (lab.dir / f"l2{'-tokens' if args.tokens else ''}{'' if args.part == 'all' else '-' + args.part}.json").write_text(json.dumps(results, ensure_ascii=False, indent=1))
     n = sum(r["status"] == "PASS" for r in results)
     print(f"\n{n}/{len(results)} PASS, błędy narzędzia: {len(errs)}, czas {time.time() - t_start:.0f} s")
     for e in errs:
