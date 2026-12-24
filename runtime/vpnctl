@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 import sys
 
-sys.path.insert(0, "/opt/vpnctl/lib")
+sys.path.insert(0, "/opt/vpnctl/current/src")
 from vpnctl.cli import main  # noqa: E402
 
 sys.exit(main())

@@ -1,13 +1,14 @@
-"""vpnctl init: katalogi, rejestr, a z --local-ca także CA i klucze serwera. Pełny instalator należy do I4."""
+"""Pierwsze przygotowanie: katalogi, rejestr i klucze, które powstają na serwerze. Wywołuje je instalator."""
 import grp
 import os
 import pwd
 
-from . import VpnctlError, pki, policy, profiles
+from . import VpnctlError, pki, policy
 from .config import format_lifetime, write_file
 from .registry import Registry
 
 LAYOUT = (("etc/vpnctl", 0o700, "root", "root"), ("var/lib/vpnctl", 0o700, "root", "root"),
+          ("var/lib/vpnctl/pending", 0o700, "root", "root"),
           ("etc/openvpn/ccd", 0o750, "root", "vpn-svc"), ("etc/openvpn/certificates", 0o750, "root", "vpn-svc"),
           ("etc/openvpn/private", 0o700, "root", "root"), ("etc/openvpn/vpnctl-policy", 0o750, "root", "vpn-auth"),
           ("etc/openvpn/vpnctl-policy/devices", 0o750, "root", "vpn-auth"), ("etc/openvpn/vpnctl-policy/users", 0o750, "root", "vpn-auth"),
@@ -43,6 +44,11 @@ warn_days = {c.warn_days}
 
 [export]
 ttl_minutes = {c.ttl_minutes}
+
+[ca]
+# local: CA na tym serwerze. separate: CA na osobnej maszynie.
+# Nie zmieniaj ręcznie. Przejście wymaga nowej CA i nowych profili, opisuje je docs/WDROZENIE.md
+mode = {c.ca}
 """
 
 
@@ -61,8 +67,8 @@ def layout(paths):
             os.chown(p, pwd.getpwnam(user).pw_uid, grp.getgrnam(group).gr_gid)
 
 
-def init(cfg, paths, ca, local_ca, actor="system", release="dev"):
-    """Powtarzalne: niczego istniejącego nie nadpisuje."""
+def init(cfg, paths, actor="system", release="dev"):
+    """Powtarzalne: niczego istniejącego nie nadpisuje. Zwraca listę utworzonych elementów."""
     if os.geteuid() == 0:
         for u in ("vpn-svc", "vpn-auth"):
             try:
@@ -79,24 +85,23 @@ def init(cfg, paths, ca, local_ca, actor="system", release="dev"):
     os.umask(0o077)
     Registry(paths.db, actor, release, create=True).db.close()
     policy.put_settings(paths, cfg.token_seconds)
-    if local_ca and not ca.available():
-        if paths.ca.exists():
-            raise VpnctlError("Katalog CA istnieje, ale jest niekompletny. Nie nadpisuję go.", 5)
-        ca.init("vpnctl CA")
-        done.append("CA")
-    if local_ca and not (paths.private / "server.key").exists():
-        work = paths.work / "server"
-        work.mkdir(mode=0o700, exist_ok=True)
-        key, csr = pki.new_key_and_csr(work, cfg.server_name)
-        cert = ca.sign("server", csr, 825, "server")
-        write_file(paths.certs / "ca.crt", ca.certificate(), 0o640, "root", "vpn-svc")
-        write_file(paths.certs / "crl.pem", ca.crl(), 0o640, "root", "vpn-svc")
-        write_file(paths.certs / "server.crt", cert, 0o640, "root", "vpn-svc")
-        pki.run(["openvpn", "--genkey", "tls-crypt-v2-server", work / "tc2"])
-        write_file(paths.private / "tc2-server.key", (work / "tc2").read_bytes())
-        write_file(paths.private / "server.key", key)
-        for f in work.iterdir():
-            f.unlink()
-        work.rmdir()
-        done.append("certyfikat serwera")
-    return {"created": done, "server_config": profiles.server(cfg)}
+    if not (paths.private / "tc2-server.key").exists():
+        out = paths.work / "tc2"
+        out.unlink(missing_ok=True)
+        pki.run(["openvpn", "--genkey", "tls-crypt-v2-server", out])
+        write_file(paths.private / "tc2-server.key", out.read_bytes())
+        out.unlink()
+        done.append("klucz tls-crypt-v2")
+    return done
+
+
+def bootstrap(ops, ca_password=None):
+    """Certyfikat serwera. Lokalna CA podpisuje od razu, osobna dostaje żądanie. True, gdy serwer może ruszyć."""
+    if ops.ca.kind == "local" and not ops.ca.exists():
+        ops.ca.create(ca_password)
+    if not (ops.paths.certs / "server.crt").exists():
+        if not ops.reg.one("SELECT 1 FROM ca_requests WHERE kind='server' AND state='waiting'"):
+            ops.request_server()
+        if ops.ca.ready():
+            ops.ca_sign()
+    return (ops.paths.certs / "server.crt").exists()

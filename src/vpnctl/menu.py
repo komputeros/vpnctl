@@ -43,8 +43,12 @@ def add(ops, term):
         return None
     ip = term.ask("Adres VPN (Enter = automatycznie): ") or "auto"
     days = term.ask(f"Ważność w dniach (Enter = {ops.cfg.days}): ")
+    from .config import NEEDS
+    remote = NEEDS[m][1] and ops.missing_factors(login, m)[1] and pick(term, "Kod TOTP", [("Użytkownik jest przy mnie, pokaż QR teraz", ""), ("Zapisz QR do pliku, przekażę go sam", "png")])
+    if remote is None:
+        return None
     # Znak = chroni przed wartością zaczynającą się od myślnika
-    return ["add", f"--device={name}", f"--auth={m}", f"--ip={ip}"] + ([f"--days={days}"] if days else []) + ["--", login]
+    return ["add", f"--device={name}", f"--auth={m}", f"--ip={ip}"] + ([f"--days={days}"] if days else []) + ([f"--totp-file={remote}"] if remote else []) + ["--", login]
 
 
 def with_device(*cmd, status=None):
@@ -89,14 +93,19 @@ MENU = [
     ("Usuń urządzenie", with_device("device", "remove")),
     ("Zmień hasło użytkownika", with_user("passwd")),
     ("Zresetuj TOTP użytkownika", with_user("mfa", "reset")),
+    ("Zapisz nowy TOTP do pliku (osoba zdalna)", lambda o, t: (lambda v: v and (["mfa", "reset", v, "--file=png"] if o.mfa_status(v)["enrolled"] else ["mfa", "enroll", v, "--file=png"]))(user(o, t))),
+    ("Potwierdź TOTP kodem od użytkownika", with_user("mfa", "confirm")),
     ("Zmień metodę logowania", auth_set),
     ("Wydaj nowy klucz i profil", with_device("rekey")),
+    ("Urządzenie zgubione: odbierz dostęp i wydaj nowy profil", with_device("rekey", "--lost")),
     ("Zablokuj konto", with_user("user", "disable")),
     ("Odblokuj konto", with_user("user", "enable")),
     ("Usuń konto", with_user("user", "remove")),
     ("Adresy", fixed("ip", "list")),
     ("Zwolnij wycofany adres", release),
     ("Wygasające certyfikaty", fixed("expiry")),
+    ("CA: stan, podpisy i CRL", fixed("ca", "status")),
+    ("CA na tym serwerze: podpisz oczekujące i odśwież CRL", fixed("ca", "sign")),
     ("Ważność tokenu sesji", token),
     ("Kontrola spójności", fixed("audit")),
 ]

@@ -21,6 +21,7 @@ DEFAULTS = {
     "auth": {"token_lifetime": "8h"},
     "certificates": {"days": "365", "warn_days": "30"},
     "export": {"ttl_minutes": "30"},
+    "ca": {"mode": ""},
 }
 
 
@@ -32,6 +33,7 @@ class Paths:
     def __getattr__(self, name):
         table = {
             "config": "etc/vpnctl/vpnctl.conf", "state": "var/lib/vpnctl", "db": "var/lib/vpnctl/vpnctl.db", "ca": "var/lib/vpnctl/ca",
+            "pending": "var/lib/vpnctl/pending", "monitor": "run/vpnctl-monitor",
             "ccd": "etc/openvpn/ccd", "certs": "etc/openvpn/certificates", "private": "etc/openvpn/private",
             "policy": "etc/openvpn/vpnctl-policy", "secrets": "var/lib/vpn-auth", "run": "run/vpnctl",
             "export": "run/vpnctl/export", "work": "run/vpnctl/work", "lock": "run/vpnctl/lock", "mgmt": "run/openvpn-server",
@@ -56,6 +58,7 @@ class Config:
     warn_days: int
     ttl_minutes: int
     routes: tuple = ()
+    ca: str = ""
     raw: dict = field(default_factory=dict, repr=False)
 
 
@@ -117,9 +120,12 @@ def load(path):
             raise ValueError("pula lub adres serwera poza podsiecią")
         c = Config(net, srv, (a, b), exc, s["instance"], s["remote"], int(s["port"]), s["name"],
                    parse_lifetime(cp["auth"]["token_lifetime"]), int(cp["certificates"]["days"]), int(cp["certificates"]["warn_days"]),
-                   int(cp["export"]["ttl_minutes"]), tuple(ipaddress.IPv4Network(x) for x in n["routes"].replace(",", " ").split()))
+                   int(cp["export"]["ttl_minutes"]), tuple(ipaddress.IPv4Network(x) for x in n["routes"].replace(",", " ").split()),
+                   cp["ca"]["mode"])
         if any(r.overlaps(net) for r in c.routes):
             raise ValueError("network.routes nakłada się na podsieć VPN")
+        if path is not None and c.ca not in ("local", "separate"):
+            raise ValueError("ca.mode musi mieć wartość local albo separate")
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", c.instance) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,63}", c.server_name):
             raise ValueError("nazwa instancji lub serwera")
         if c.remote and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", c.remote):

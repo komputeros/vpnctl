@@ -15,7 +15,7 @@ def check(cfg, paths, reg, ca):
     devs, users = reg.devices(), {u["id"]: u for u in reg.all("SELECT * FROM users WHERE status!='removed'")}
 
     for o in reg.all("SELECT * FROM operations WHERE status IN('running','failed') ORDER BY started"):
-        if o["status"] == "failed" and o["kind"] != "crl-update" and not _open(reg, o):
+        if o["status"] == "failed" and not _open(reg, o):
             continue
         add("operation_incomplete", o["id"], f"{o['kind']} {o['target']} zatrzymane na etapie {o['phase']}. vpnctl recover --operation {o['id']}")
 
@@ -49,7 +49,7 @@ def check(cfg, paths, reg, ca):
                 add("certificate_expired", d["cn"], f"Certyfikat wygasł {d['not_after']}.")
         compare(paths.ccd / d["cn"], policy.ccd_text(cfg, d["ip"]), "ccd", d["cn"])
         for need, p, what in zip(NEEDS[d["mode"]], (credentials.password_path(paths, d["user_id"]), credentials.totp_path(paths, d["user_id"])), ("hasła", "TOTP")):
-            if need and not p.exists():
+            if need and not p.exists() and not (what == "TOTP" and credentials.pending_path(paths, d["user_id"]).exists()):
                 add("credential_missing", d["cn"], f"Użytkownik {d['login']} nie ma {what}.")
     for u in users.values():
         compare(policy.user_path(paths, u["id"]), policy.user_doc(u, u["status"] == "active"), "user_policy", u["login"])
@@ -87,37 +87,46 @@ def check(cfg, paths, reg, ca):
                 add("crl_incomplete", c["serial"], "Odwołany certyfikat nie występuje w CRL.")
     except (VpnctlError, OSError):
         add("crl_invalid", "crl", "CRL nie istnieje albo jest nieprawidłowa.")
-    for c in reg.all("SELECT * FROM certificates WHERE state='revocation-pending'"):
-        add("revocation_pending", c["serial"], "Odwołanie czeka na CA. vpnctl crl update")
-    if ca.available():
-        idx, rows = {pki.norm(k): v for k, v in ca.index().items()}, reg.all("SELECT * FROM certificates")
+    if ca.kind == "local" and ca.exists():
+        st, rows = ca.load(), reg.all("SELECT * FROM certificates")
+        serials = {pki.norm(v["serial"]) for v in st["issued"].values()}
         for c in rows:
-            s = idx.get(pki.norm(c["serial"]))
-            if s is None:
+            s = pki.norm(c["serial"])
+            if s not in serials:
                 add("ca_missing", c["serial"], "CA nie zna certyfikatu z rejestru.")
-            elif (s == "R") != (c["state"] == "revoked") and c["state"] != "revocation-pending":
-                add("ca_mismatch", c["serial"], f"Stan w CA ({s}) różni się od rejestru ({c['state']}).")
-        extra = set(idx) - {pki.norm(c["serial"]) for c in rows}
-        for s in sorted(extra):
-            pem = next((p for p in (paths.certs / "server.crt",) if p.exists() and pki.norm(pki.inspect(p.read_bytes())["serial"]) == s), None)
-            if not pem and idx[s] == "V":
-                add("ca_unknown", s, "Ważny certyfikat z CA, którego nie ma w rejestrze.")
+            elif s in st["revoked"] and c["state"] == "active":
+                add("ca_mismatch", c["serial"], "CA unieważniła certyfikat, który w rejestrze jest aktywny. vpnctl ca sign")
+        known = {q["name"] for q in reg.all("SELECT name FROM ca_requests")}
+        for name in sorted(set(st["issued"]) - known):
+            add("ca_unknown", name, "Certyfikat z CA, którego nie zamawiał ten serwer.")
+    if (ca.kind == "local") != ca_dir(paths):
+        add("ca_mode", ca.kind, "Ustawienie ca.mode nie zgadza się z tym, czy na serwerze jest klucz CA.")
+    try:
+        if pki.run(["openssl", "x509", "-noout", "-pubkey"], (paths.certs / "server.crt").read_bytes()) != pki.run(["openssl", "pkey", "-pubout"], (paths.private / "server.key").read_bytes()):
+            add("server_key", "server.crt", "Klucz serwera nie pasuje do certyfikatu. Powtórz ostatni vpnctl ca import albo ca sign.")
+    except OSError:
+        add("server_certificate", "server.crt", "Serwer nie ma certyfikatu. Dokończ vpnctl ca export i vpnctl ca import.")
 
     try:
         st = os.stat(paths.certs / "crl.pem")
         if os.geteuid() == 0 and (st.st_gid != grp.getgrnam("vpn-svc").gr_gid or not st.st_mode & stat.S_IRGRP):
-            add("permissions", "crl.pem", "Serwer VPN nie może odczytać CRL. vpnctl crl update")
+            add("permissions", "crl.pem", "Serwer VPN nie może odczytać CRL. Popraw prawa: root:vpn-svc 640")
     except (OSError, KeyError):
         pass
-    for p, mode in ((paths.state, 0o700), (paths.db, 0o600), (paths.private, 0o700), (paths.secrets / "totp", 0o700), (paths.export, 0o700)):
+    for p, mode in ((paths.state, 0o700), (paths.db, 0o600), (paths.private, 0o700), (paths.secrets / "totp", 0o700), (paths.export, 0o700),
+                    (paths.pending, 0o700), (paths.ca, 0o700), (paths.ca / "ca.key", 0o600)):
         if p.exists() and stat.S_IMODE(os.lstat(p).st_mode) & ~mode:
             add("permissions", str(p), f"Zbyt szerokie prawa, oczekiwane {mode:o}.")
     return out
 
 
+def ca_dir(paths):
+    return (paths.ca / "ca.key").exists()
+
+
 def _open(reg, o):
     """Nieudana operacja wymaga uwagi tylko wtedy, gdy zostawiła ślad."""
-    if o["phase"] in ("switch", "signed", "published") or (o["error"] or "").find("Sprawdź ręcznie") >= 0 or "CA niedost" in (o["error"] or ""):
+    if o["phase"] == "switch" or "Sprawdź ręcznie" in (o["error"] or ""):
         return True
     data = json.loads(o["data"])
     if o["kind"] == "add":

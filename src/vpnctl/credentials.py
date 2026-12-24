@@ -17,6 +17,7 @@ from .policy import uid
 
 MIN_PASSWORD, MAX_PASSWORD = 12, 256
 STEP = 30
+FORMATS = ("png", "svg", "txt")
 
 
 def check_password_rules(pw):
@@ -42,6 +43,11 @@ def totp_path(paths, user_id):
     return paths.secrets / "totp" / uid(user_id)
 
 
+def pending_path(paths, user_id):
+    """Sekret przekazany użytkownikowi, jeszcze niepotwierdzony. vpnctl-authd go nie widzi."""
+    return paths.pending / f"{uid(user_id)}.totp"
+
+
 def store_password(paths, user_id, hashed):
     write_file(password_path(paths, user_id), hashed + "\n", 0o640, "root", "vpn-auth")
 
@@ -56,12 +62,12 @@ def totp(secret, step):
     return f"{(struct.unpack('>I', h[o:o + 4])[0] & 0x7fffffff) % 10 ** 6:06d}"
 
 
-def confirm_totp(secret, code, clock=time.time):
+def confirm_totp(secret, code, clock=time.time, past=1):
     """Krok czasu potwierdzonego kodu albo None. Dotyczy tylko sekretu, który nie jest jeszcze aktywny."""
     if not re.fullmatch(r"[0-9]{6}", code):
         return None
     t = int(clock()) // STEP
-    return next((s for s in (t, t - 1, t + 1) if hmac.compare_digest(totp(secret, s), code)), None)
+    return next((s for s in (t, *range(t - 1, t - past - 1, -1), t + 1) if hmac.compare_digest(totp(secret, s), code)), None)
 
 
 def store_totp(paths, user_id, secret, used_step):
@@ -88,3 +94,16 @@ def qr(uri):
         return None
     p = subprocess.run(["qrencode", "-t", "ANSIUTF8", "-o", "-"], input=uri.encode(), capture_output=True, timeout=10)
     return p.stdout.decode() if p.returncode == 0 else None
+
+
+def totp_file(login, fmt):
+    """(sekret, format, treść pliku) dla użytkownika zdalnego. Obraz powstaje lokalnie, sekret idzie przez stdin."""
+    secret = new_totp_secret()
+    if fmt == "txt":
+        return secret, fmt, f"TOTP dla konta VPN: {login}\nKlucz: {secret}\nTyp: oparty na czasie, 6 cyfr, 30 sekund\n".encode()
+    if not shutil.which("qrencode"):
+        raise VpnctlError("Brak programu qrencode. Zainstaluj go albo użyj formatu txt.", 4)
+    p = subprocess.run(["qrencode", "-t", fmt.upper(), "-s", "8", "-o", "-"], input=otpauth(login, secret).encode(), capture_output=True, timeout=10)
+    if p.returncode or not p.stdout:
+        raise VpnctlError("qrencode nie utworzył obrazu.", 5)
+    return secret, fmt, p.stdout

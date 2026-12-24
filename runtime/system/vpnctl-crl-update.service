@@ -1,7 +1,0 @@
-[Unit]
-Description=vpnctl: odświeżenie listy odwołanych certyfikatów
-ConditionPathExists=/var/lib/vpnctl/vpnctl.db
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/vpnctl crl update

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -15,65 +16,19 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "runtime")]
 import vpnctl_authd as authd  # noqa: E402
-from vpnctl import VpnctlError, audit, cli, config, credentials, pki, policy, profiles, registry, sessions, setup  # noqa: E402
+from vpnctl import VpnctlError, audit, ca, cli, config, credentials, monitor, pki, policy, profiles, registry, sessions, setup  # noqa: E402
 from vpnctl.operations import Operations  # noqa: E402
 
 PW = "poprawne-hasło-1"
 HASH = credentials.hash_password(PW, n=2 ** 14, p=1)
 SECRET = credentials.new_totp_secret()
 CREDS = {"password_hash": HASH, "totp": (SECRET, 1)}
+CAPW = "hasło-urzędu-testowe"
+ca.ITERATIONS = 1000  # testy nie mierzą kosztu hasła
 
 
 class Crash(BaseException):
     """Udaje nagłe zabicie procesu: omija wszystkie except Exception."""
-
-
-class FakeCA:
-    """Prawdziwe certyfikaty z openssl, bez Easy-RSA. CRL bez numeru, tak jak robi to Easy-RSA."""
-
-    def __init__(self, d):
-        self.d, self.on, self.n = d, True, 0
-        d.mkdir()
-        (d / "index.txt").touch()
-        (d / "c.cnf").write_text(f"[ca]\ndefault_ca=d\n[d]\ndatabase={d}/index.txt\nnew_certs_dir={d}\ncertificate={d}/ca.crt\nprivate_key={d}/ca.key\n"
-                                 f"default_md=sha256\ndefault_crl_days=30\nrand_serial=yes\nunique_subject=no\npolicy=p\n[p]\ncommonName=supplied\n"
-                                 "[client]\nextendedKeyUsage=clientAuth\n[server]\nextendedKeyUsage=serverAuth\n[req]\ndistinguished_name=dn\n[dn]\n[v3]\nbasicConstraints=critical,CA:TRUE\n")
-        pki.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", d / "ca.key", "-out", d / "ca.crt",
-                 "-days", "30", "-subj", "/CN=test", "-config", d / "c.cnf", "-extensions", "v3"])
-
-    def available(self):
-        return self.on
-
-    def certificate(self):
-        return (self.d / "ca.crt").read_bytes()
-
-    def issued(self, n):
-        p = self.d / f"{n}.crt"
-        return p.read_bytes() if p.exists() else None
-
-    def sign(self, n, csr, days, kind="client"):
-        (self.d / "r.csr").write_bytes(csr)
-        self.n += 1
-        pki.run(["openssl", "ca", "-batch", "-notext", "-config", self.d / "c.cnf", "-in", self.d / "r.csr", "-out", self.d / f"{n}.crt", "-extensions", kind, "-days", str(days)])
-        return self.issued(n)
-
-    def revoke(self, n, reason):
-        serial = pki.norm(pki.inspect(self.issued(n))["serial"])
-        if {pki.norm(k): v for k, v in self.index().items()}[serial] != "R":
-            pki.run(["openssl", "ca", "-config", self.d / "c.cnf", "-revoke", self.d / f"{n}.crt"])
-
-    index = pki.EasyRsaCA.index
-
-    def adopt(self):
-        pass
-
-    @property
-    def pki(self):
-        return self.d
-
-    def crl(self):
-        pki.run(["openssl", "ca", "-config", self.d / "c.cnf", "-gencrl", "-out", self.d / "crl.pem"])
-        return (self.d / "crl.pem").read_bytes()
 
 
 class FakeSessions:
@@ -93,6 +48,8 @@ class FakeSessions:
 
 
 class Base(unittest.TestCase):
+    KIND = "local"
+
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
@@ -100,11 +57,12 @@ class Base(unittest.TestCase):
         self.p = config.Paths(self.root)
         self.cfg = config.load(None)
         self.cfg.remote = "vpn.example.test"
-        self.ca, self.s, self.at = FakeCA(self.root / "fakeca"), FakeSessions(), None
-        setup.init(self.cfg, self.p, self.ca, True)
-        # init pomija istniejącą CA, a klucze serwera wystawia przez adapter
+        self.cfg.ca, self.s, self.at = self.KIND, FakeSessions(), None
+        self.ca = ca.LocalCA(self.p.ca) if self.KIND == "local" else ca.SeparateCA()
+        setup.init(self.cfg, self.p)
         self.reg = self.open()
         self.o = Operations(self.cfg, self.p, self.reg, self.ca, self.s, self.step)
+        self.ready = setup.bootstrap(self.o, CAPW)
         self.auth = authd.Authenticator(self.p.policy, self.p.ccd, self.p.secrets, self.p.certs / "crl.pem", pam=lambda s, u, c: c == "123456", clock=lambda: 0)
 
     def open(self):
@@ -169,7 +127,7 @@ class Data(Base):
         self.cfg.pool = (ipaddress.IPv4Address("10.203.47.10"),) * 2
         self.add()
         self.fails(3, self.add, dev="b")
-        self.assertEqual(self.ca.n, 2)  # serwer i jedno urządzenie, nic osieroconego
+        self.assertEqual(len(self.ca.load()["issued"]), 2)  # serwer i jedno urządzenie, nic osieroconego
 
     def test_parallel_same_ip(self):
         res = []
@@ -196,8 +154,8 @@ class Data(Base):
 
     def test_migration_rollback(self):
         with self.assertRaises(sqlite3.Error):
-            self.reg.migrate(1, [None, "CREATE TABLE nowa(x); INSERT INTO nie_ma VALUES(1)"])
-        self.assertEqual(self.reg.db.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.reg.migrate(2, [None, None, "CREATE TABLE nowa(x); INSERT INTO nie_ma VALUES(1)"])
+        self.assertEqual(self.reg.db.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertIsNone(self.reg.one("SELECT 1 FROM sqlite_master WHERE name='nowa'"))
 
     def test_locked_database(self):
@@ -242,9 +200,8 @@ class Life(Base):
 
     def test_no_default_mode_and_dry_run(self):
         self.fails(2, self.o.plan_add, "robert", "laptop", None, "auto", None)
-        n = self.ca.n
         self.o.plan_add("robert", "laptop", "cert", "auto", None)
-        self.assertEqual((self.reg.devices(), self.ca.n, list(self.p.export.iterdir())), ([], n, []))
+        self.assertEqual((self.reg.devices(), len(self.ca.load()["issued"]), list(self.p.export.iterdir())), ([], 1, []))
 
     def test_missing_factor_rolls_back(self):
         self.fails(2, self.o.add, "robert", "laptop", "cert-pass-totp", creds={"password_hash": HASH})
@@ -301,18 +258,80 @@ class Life(Base):
         self.assertEqual(self.add(dev="c", ip=a["ip"])["ip"], a["ip"])
         self.assertEqual(self.findings(), [])
 
-    def test_remove_without_ca(self):
+    def test_without_ca_password(self):
         a = self.add()
-        self.ca.on = False
-        self.fails(6, self.o.device_remove, "robert-laptop")
+        self.ca.password = None
+        self.assertEqual(self.o.device_remove("robert-laptop")["revocation"], "pending")
         self.assertIsNot(self.allowed("robert-laptop"), True)
-        self.assertIn("revocation_pending", self.findings())
+        self.assertEqual(self.findings(), [])
         self.fails(3, self.o.ip_release, a["ip"])
-        self.fails(4, self.add, dev="b")
-        self.ca.on = True
-        self.o.crl_update()
+        self.assertEqual(self.add(dev="b")["status"], "waiting")
+        self.assertEqual(self.allowed("robert-b", "0" * 64), "device_unknown")
+        self.fails(4, self.o.ca_sign)
+        self.fails(2, self.ca.unlock, "złe-hasło-urzędu")
+        self.ca.unlock(CAPW)
+        self.assertEqual([x["cn"] for x in self.o.ca_sign()["issued"]], ["robert-b"])
+        self.assertIs(self.allowed("robert-b"), True)
         self.assertEqual(self.findings(), [])
         self.o.ip_release(a["ip"])
+
+    def test_lost_and_renew(self):
+        self.add()
+        old = self.reg.device("robert-laptop")
+        r = self.o.renew("robert-laptop")
+        new = self.reg.device("robert-laptop")
+        self.assertEqual((r["ip"], new["ip"], Path(r["profile"]).suffix), (old["ip"], old["ip"], ".crt"))
+        self.assertEqual(self.allowed("robert-laptop", old["sha256"]), "certificate_not_approved")
+        self.assertIs(self.allowed("robert-laptop"), True)
+        pub = lambda pem: pki.run(["openssl", "x509", "-noout", "-pubkey"], pem)
+        first, second = [c["cert"].encode() for c in self.ca.load()["issued"].values() if c["cn"] == "robert-laptop"]
+        self.assertEqual(pub(first), pub(second))
+        self.ca.password = None
+        self.assertEqual(self.o.rekey("robert-laptop", lost=True)["status"], "waiting")
+        self.assertIsNot(self.allowed("robert-laptop", new["sha256"]), True)
+        self.ca.unlock(CAPW)
+        self.o.ca_sign()
+        self.assertIs(self.allowed("robert-laptop"), True)
+        self.assertEqual(len(pki.inspect_crl((self.p.certs / "crl.pem").read_bytes(), self.p.certs / "ca.crt")["revoked"]), 2)
+        self.assertEqual(self.findings(), [])
+
+    def test_remote_totp(self):
+        secret, fmt, body = credentials.totp_file("robert", "txt")
+        need = self.o.missing_factors("robert", "cert-totp")
+        self.assertEqual(need, (False, True))
+        self.o.add("robert", "tel", "cert-totp", creds={"totp_file": (secret, fmt, body)})
+        f = self.p.export / "robert-totp.txt"
+        self.assertEqual((f.read_bytes(), f.stat().st_mode & 0o777, self.findings()), (body, 0o600, []))
+        self.assertEqual(self.allowed("robert-tel", user="robert", pw="123456"), "totp_unavailable")
+        self.assertEqual(self.o.missing_factors("robert", "cert-totp"), (False, False))
+        self.fails(2, self.o.mfa_confirm, "robert", "000000" if credentials.confirm_totp(secret, "000000") is None else "111111")
+        self.assertEqual(self.allowed("robert-tel", user="robert", pw="123456"), "totp_unavailable")
+        self.o.mfa_confirm("robert", credentials.totp(secret, int(time.time()) // 30 - 3))
+        self.assertIs(self.allowed("robert-tel", user="robert", pw="123456"), True)
+        self.assertFalse(f.exists() or credentials.pending_path(self.p, 1).exists())
+        self.assertNotIn(secret, "\n".join(self.reg.db.iterdump()))
+        self.fails(3, self.o.mfa_offer, "robert", secret, fmt, body)
+        self.o.mfa_drop("robert")
+        self.o.mfa_offer("robert", secret, fmt, body)
+        self.o.user_remove("robert")
+        self.assertEqual((list(self.p.pending.iterdir()), f.exists()), ([], False))
+
+    def test_monitor(self):
+        self.add()
+        look = lambda **kw: monitor.collect(self.cfg, self.p, self.reg, self.ca, **{"active": lambda u: True, "failed": lambda u: False, "errors": dict} | kw)
+        d = look()
+        self.assertEqual((d["ok"], d["counts"]["devices"], d["crl_days_remaining"]), (True, 1, 179), d)
+        for left, level in ((29, "warning"), (6, "critical"), (-1, "critical")):
+            with unittest.mock.patch("vpnctl.monitor.pki.inspect_crl", return_value={"next_update": time.strftime(monitor.FMT, time.gmtime(time.time() + left * 86400 + 60))}):
+                self.assertEqual([(p["code"], p["level"]) for p in look()["problems"]], [("crl_expiring", level)])
+        self.assertEqual([p["code"] for p in look(active=lambda u: False, failed=lambda u: True)["problems"]], ["service_down"] * 2 + ["service_failed"] * 2)
+        self.reg.db.execute("UPDATE certificates SET not_after=? WHERE state='active'", (time.strftime(monitor.FMT, time.gmtime(time.time() + 86400)),))
+        self.assertEqual([p["code"] for p in look()["problems"]], ["client_expiring"])
+        self.assertIn("Brak wyniku", monitor.warnings(self.p)[0])
+        monitor.publish(self.p, look())
+        self.assertIn("robert-laptop", monitor.warnings(self.p)[0])
+        monitor.publish(self.p, look() | {"generated_at": "2020-01-01T00:00:00Z"})
+        self.assertIn("nie działa", monitor.warnings(self.p)[0])
 
     def test_rekey(self):
         a = self.add()
@@ -388,10 +407,10 @@ class Life(Base):
     def test_secrets_not_recorded(self):
         self.add(mode="cert-pass-totp")
         dump = "\n".join(self.reg.db.iterdump())
-        for s in (PW, HASH, SECRET, "PRIVATE KEY"):
+        for s in (PW, HASH, SECRET, CAPW, "PRIVATE KEY"):
             self.assertNotIn(s, dump)
         profile = (self.p.export / "robert-laptop.ovpn").read_text()
-        for s in (PW, HASH, SECRET, (self.ca.d / "ca.key").read_text(), (self.p.private / "tc2-server.key").read_text()):
+        for s in (PW, HASH, SECRET, CAPW, (self.ca.d / "ca.key").read_text(), (self.p.private / "tc2-server.key").read_text()):
             self.assertNotIn(s, profile)
 
     def test_profile_validation(self):
@@ -405,11 +424,11 @@ class Routes(unittest.TestCase):
     def test_push(self):
         with tempfile.TemporaryDirectory() as t:
             f = Path(t) / "c"
-            f.write_text("[network]\nroutes = 192.168.1.0/24, 172.16.0.0/16\n")
+            f.write_text("[ca]\nmode = local\n[network]\nroutes = 192.168.1.0/24, 172.16.0.0/16\n")
             s = profiles.server(config.load(f))
             self.assertIn('push "route 192.168.1.0 255.255.255.0"\npush "route 172.16.0.0 255.255.0.0"\n', s)
             for bad in ("192.168.1.5/24", "10.203.0.0/16", "x"):
-                f.write_text(f"[network]\nroutes = {bad}\n")
+                f.write_text(f"[ca]\nmode = local\n[network]\nroutes = {bad}\n")
                 with self.assertRaises(VpnctlError):
                     config.load(f)
         self.assertNotIn("push", profiles.server(config.load(None)))
@@ -445,89 +464,162 @@ class Kill(unittest.TestCase):
         self.assertEqual(self.run_kill(True), (3, ["client-kill 1 HALT", "client-kill 3 HALT", "client-kill 9 HALT"], ["2"]))
 
 
-class StaleLock(unittest.TestCase):
-    def test_dead_and_live_owner(self):
-        with tempfile.TemporaryDirectory() as t, unittest.mock.patch("vpnctl.pki.run") as run:
-            ca, f = pki.EasyRsaCA(Path(t) / "ca"), Path(t) / "ca/lock.file"
-            f.parent.mkdir()
-            f.write_text("999999999\n")
-            ca.cmd("help")
-            self.assertFalse(f.exists())
-            f.write_text(f"{os.getpid()}\n")
-            with unittest.mock.patch("vpnctl.pki.alive", return_value=True):
-                ca.cmd("help")
-            self.assertTrue(f.exists())  # działający proces: niech Easy-RSA sama odmówi
-            self.assertEqual(run.call_count, 2)
-
-    def test_orphan_keeps_lock(self):
-        with tempfile.TemporaryDirectory() as t:
-            o = Operations(None, config.Paths(Path(t)), None, None, None)
-            with o.lock():
-                p = subprocess.Popen(["sleep", "1"], pass_fds=tuple(pki.HELD))
-            with self.assertRaises(VpnctlError):
-                with o.lock(timeout=0.2):
-                    pass
-            p.wait()
-            with o.lock(timeout=0.2):
-                pass
-            self.assertEqual(pki.HELD, [])
-
-
-class TornCA(unittest.TestCase):
-    """Baza CA przerwana w każdym punkcie podmiany plików przez openssl ca. Układ katalogu jak w Easy-RSA."""
+class Separate(Base):
+    """CA na osobnej maszynie: serwer ma tylko żądania i odpowiedzi."""
+    KIND = "separate"
 
     def setUp(self):
-        t = tempfile.TemporaryDirectory()
-        self.addCleanup(t.cleanup)
-        self.d = Path(t.name) / "ca"
-        for x in ("reqs", "issued", "certs_by_serial", "private"):
-            (self.d / x).mkdir(parents=True)
-        d = self.d
-        (d / "index.txt").touch()
-        (d / "serial").write_text("01\n")
-        (d / "c.cnf").write_text(f"[ca]\ndefault_ca=d\n[d]\ndatabase={d}/index.txt\nserial={d}/serial\nnew_certs_dir={d}/certs_by_serial\ncertificate={d}/ca.crt\n"
-                                 f"private_key={d}/private/ca.key\ndefault_md=sha256\ndefault_days=5\nunique_subject=no\npolicy=p\n[p]\ncommonName=supplied\n[req]\ndistinguished_name=dn\n[dn]\n")
-        pki.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", d / "private/ca.key", "-out", d / "ca.crt",
-                 "-subj", "/CN=test", "-config", d / "c.cnf"])
-        self.sign("d1-1-aa", "a-x", True)
-        self.before = {n: (d / n).read_bytes() for n in ("index.txt", "index.txt.attr", "serial")}
-        self.sign("d2-1-bb", "b-x", False)
-        self.after = {n: (d / n).read_bytes() for n in self.before}
+        super().setUp()
+        self.assertFalse(self.ready)
+        self.fails(4, self.add)  # bez certyfikatu CA nic nie powstaje
+        self.far = ca.CaStore(self.root / "inna-maszyna")
+        self.far.create(CAPW)
+        r = self.sign()
+        self.fails(3, self.o.ca_import, r)  # pierwszy import wymaga potwierdzonego odcisku
+        self.assertTrue(self.o.ca_import(r, ca.fingerprint(self.far.certificate()))["server_certificate"])
 
-    def sign(self, name, cn, issued):
-        d, w = self.d, self.d / "w"
-        w.mkdir(exist_ok=True)
-        (d / f"reqs/{name}.req").write_bytes(pki.new_key_and_csr(w, cn)[1])
-        pki.run(["openssl", "ca", "-batch", "-notext", "-config", d / "c.cnf", "-in", d / f"reqs/{name}.req", "-out", d / f"issued/{name}.crt"])
-        if not issued:
-            (d / f"issued/{name}.crt").unlink()
+    def sign(self, **kw):
+        return json.loads(json.dumps(self.far.process(json.loads(json.dumps(self.o.ca_export())), True, **kw)))
 
-    def test_every_point(self):
-        order = ("serial", "index.txt", "index.txt.attr")
-        # Każdy plik: stary jest na miejscu, zniknął albo jest już nowy. Podmiana idzie po kolei.
-        for i in range(3):
-            for state in ("old", "gone"):
-                with self.subTest(file=order[i], state=state):
-                    for j, n in enumerate(order):
-                        f, new = self.d / n, self.d / f"{n}.new"
-                        f.unlink(missing_ok=True), new.unlink(missing_ok=True)
-                        (f if j < i else new).write_bytes(self.after[n])
-                        if j > i or j == i and state == "old":
-                            f.write_bytes(self.before[n])
-                    (self.d / "issued/d2-1-bb.crt").unlink(missing_ok=True)
-                    ca = pki.EasyRsaCA(self.d)
-                    self.assertTrue(ca.available())
-                    ca.adopt()
-                    ca.adopt()
-                    self.assertEqual((self.d / "index.txt").read_bytes(), self.after["index.txt"])
-                    self.assertTrue(all((self.d / n).exists() for n in order))
-                    self.assertEqual(pki.inspect(ca.issued("d2-1-bb"))["cn"], "b-x")
+    def round(self):
+        return self.o.ca_import(self.sign())
 
-    def test_unfinished_new_index_is_ignored(self):
-        for body in (self.before["index.txt"] + b"V\t2712", self.before["index.txt"] + b"V\t271224211216Z\t\t7777\tunknown\t/CN=z\n"):
-            (self.d / "index.txt.new").write_bytes(body)
-            pki.EasyRsaCA(self.d).repair()
-            self.assertEqual((self.d / "index.txt").read_bytes(), self.after["index.txt"])
+    def test_cycle(self):
+        r = self.add(mode="cert-pass")
+        self.assertEqual(r["status"], "waiting")
+        self.assertIsNot(self.allowed("robert-laptop", "0" * 64, "robert", PW), True)
+        out = self.round()
+        self.assertEqual([x["cn"] for x in out["issued"]], ["robert-laptop"])
+        self.assertIs(self.allowed("robert-laptop", user="robert", pw=PW), True)
+        self.assertEqual(list(self.p.pending.iterdir()), [])  # klucz klienta znika po wydaniu profilu
+        old = self.reg.device("robert-laptop")["sha256"]
+        self.o.rekey("robert-laptop")
+        self.assertIs(self.allowed("robert-laptop", old, "robert", PW), True)  # do importu działa stary profil
+        self.round()
+        self.assertEqual(self.allowed("robert-laptop", old, "robert", PW), "certificate_not_approved")
+        self.assertIs(self.allowed("robert-laptop", user="robert", pw=PW), True)
+        self.assertEqual(self.o.device_remove("robert-laptop")["revocation"], "pending")
+        self.assertEqual(self.allowed("robert-laptop"), "device_unknown")
+        self.assertEqual(len(self.o.ca_status()["revocations_waiting"]), 1)
+        self.round()
+        self.assertEqual(self.o.ca_status()["revocations_waiting"], [])
+        self.assertEqual(self.findings(), [])
+        self.assertFalse(self.p.ca.exists())
+
+    def test_replay_and_foreign(self):
+        self.add()
+        a = self.sign()
+        self.o.ca_import(a)
+        self.o.ca_import(a)  # powtórzenie tego samego pliku nic nie psuje
+        self.o.device_remove("robert-laptop")
+        self.round()
+        self.fails(6, self.o.ca_import, a)  # starsza odpowiedź nie cofa unieważnienia
+        other = ca.CaStore(self.root / "obca")
+        other.create(CAPW)
+        self.add(dev="b")
+        req = self.o.ca_export()
+        self.fails(3, other.process, req)
+        good = self.far.process(req)
+        self.fails(3, self.o.ca_import, good | {"ca": other.certificate().decode()})
+        self.fails(5, self.o.ca_import, good | {"crl": other.process(req | {"ca_sha256": None})["crl"]})
+        self.fails(5, self.o.ca_import, good | {"certificates": [good["certificates"][0] | {"name": "nieznany"}]})
+        self.fails(2, self.o.ca_import, {"schema": 1})
+        self.add(dev="c")
+        two = self.sign()["certificates"]
+        swapped = [{"name": two[0]["name"], "cert": two[1]["cert"]}, {"name": two[1]["name"], "cert": two[0]["cert"]}]
+        self.fails(5, self.o.ca_import, self.sign() | {"certificates": swapped})
+        self.assertEqual([d["sha256"] for d in self.reg.devices()], [None, None])
+        self.assertEqual(len(self.round()["issued"]), 2)
+        self.assertEqual(self.findings(), [])
+
+    def test_ca_refuses(self):
+        self.add()
+        req = self.o.ca_export()
+        c = req["certificates"][0]
+        w = self.root / "w"
+        w.mkdir()
+        rsa = pki.run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", w / "k", "-subj", "/CN=robert-laptop"]).decode()
+        for bad, code in (({"cn": "inny"}, 5), ({"csr": rsa}, 5), ({"csr": "x"}, 5), ({"kind": "server"}, 2), ({"kind": "ca"}, 2), ({"name": "../x"}, 2), ({"days": 99999}, 2), ({"cn": "a/b"}, 2)):
+            self.fails(code, self.far.process, req | {"certificates": [c | bad]})
+        self.assertEqual(len(self.far.load()["issued"]), 1)
+        self.far.process(req)
+        other = pki.new_key_and_csr(w, "robert-laptop")[1].decode()
+        self.fails(3, self.far.process, req | {"certificates": [c | {"csr": other}]})
+
+    def test_cancelled_request_is_revoked(self):
+        self.add(), self.add(dev="b")
+        r = self.sign()
+        self.o.device_remove("robert-laptop")
+        self.assertEqual([x["cn"] for x in self.o.ca_import(r)["issued"]], ["robert-b"])
+        self.assertEqual(self.allowed("robert-laptop"), "device_unknown")
+        self.assertEqual([x["cn"] for x in self.o.ca_status()["revocations_waiting"]], ["robert-laptop"])
+        self.o.rekey("robert-b")
+        r = self.sign()
+        old = self.reg.device("robert-b")["sha256"]
+        self.o.rekey("robert-b")  # drugie żądanie zastępuje pierwsze, już podpisane
+        self.fails(6, self.o.ca_import, r)
+        self.assertIs(self.allowed("robert-b", old), True)
+        self.round()
+        self.assertIs(self.allowed("robert-b"), True)
+        self.assertEqual(self.findings(), [])
+
+    def test_restored_ca_keeps_revocations(self):
+        self.add()
+        old = (self.far.d / "state.json").read_bytes()
+        self.round()
+        self.o.device_remove("robert-laptop")
+        self.round()
+        (self.far.d / "state.json").write_bytes(old)  # CA przywrócona ze starej kopii
+        self.round()
+        self.assertEqual(self.findings(), [])
+
+    def test_expired_and_block_while_waiting(self):
+        self.add()
+        self.o.device_disable("robert-laptop")
+        self.round()
+        self.assertEqual(self.allowed("robert-laptop"), "device_disabled")
+        self.o.device_enable("robert-laptop")
+        self.assertIs(self.allowed("robert-laptop"), True)
+        with unittest.mock.patch("vpnctl.operations.now", return_value="2099-01-01T00:00:00Z"):
+            self.fails(5, self.round)
+        self.o.request_server()
+        self.assertTrue(self.round()["server_certificate"])
+        self.assertEqual(self.findings(), [])
+
+
+class CaCrash(unittest.TestCase):
+    """CA przerwana przy dowolnym zapisie: następne użycie kończy pracę bez utraty certyfikatów i unieważnień."""
+
+    def test_every_write(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            store, n = ca.CaStore(t / "ca"), 0
+            (t / "w").mkdir()
+            store.create(CAPW)
+            real = ca.write_file
+            for stop in range(1, 5):
+                certs = [{"name": f"d{stop}-{i}", "cn": f"u{stop}-{i}", "kind": "client", "days": 30, "csr": pki.new_key_and_csr(t / "w", f"u{stop}-{i}")[1].decode()} for i in range(2)]
+                req = {"schema": 1, "type": "vpnctl-ca-request", "id": "0" * 12, "crl_number": 0, "ca_sha256": None, "certificates": certs, "revocations": [{"serial": f"a{stop}", "cn": "x", "reason": "superseded"}]}
+                calls = [0]
+
+                def write(path, *a, **kw):
+                    calls[0] += 1
+                    if calls[0] == stop:
+                        raise Crash
+                    real(path, *a, **kw)
+                with unittest.mock.patch("vpnctl.ca.write_file", write):
+                    try:
+                        store.process(req)
+                    except Crash:
+                        n += 1
+                (store.d / "tmp-reszta").mkdir(exist_ok=True)
+                r = store.process(req)
+                self.assertEqual([c["name"] for c in r["certificates"]], [c["name"] for c in certs])
+                self.assertEqual(store.process(req)["certificates"], r["certificates"])
+                (t / "ca.crt").write_text(r["ca"])
+                self.assertEqual(pki.inspect_crl(r["crl"].encode(), t / "ca.crt")["revoked"], {f"a{i}" for i in range(1, stop + 1)})
+            self.assertEqual(n, 3)
+            self.assertEqual(sorted(p.name for p in store.d.iterdir()), ["ca.crt", "ca.key", "state.json"])
 
 
 class Interrupted(Base):
@@ -547,40 +639,41 @@ class Interrupted(Base):
         self.assertEqual(self.o.recover(op)["status"], "recovered")
         return r
 
+    IMPORT = ("verified", "crl", "signed", "profile", "switched", "published")
+
     def test_add(self):
-        for at in ("reserved", "credentials", "before-sign", "signed", "profile", "published"):
+        for at in ("reserved", "credentials", "key", "requested") + self.IMPORT:
             with self.subTest(at=at):
-                login = "x" + at.replace("-", "")
+                login = "x" + at
+                cn = f"{login}-laptop"
                 op = self.crash(at, self.add, login, mode="cert-pass")
-                self.assertIsNot(self.allowed(f"{login}-laptop", user=login, pw=PW), True)
-                self.recover(op)
-                self.assertIsNot(self.allowed(f"{login}-laptop", user=login, pw=PW), True)
-                self.assertLessEqual(self.reg.one("SELECT COUNT(*) n FROM certificates WHERE state='active' AND device_id IN (SELECT id FROM devices WHERE cn=?)", f"{login}-laptop")["n"], 1)
-                if at in ("reserved", "credentials", "before-sign"):
-                    self.add(login, mode="cert-pass")
+                self.assertEqual(self.allowed(cn, user=login, pw=PW) is True, at == "published")
+                self.o.recover(op)
+                if at in self.IMPORT:
+                    self.o.ca_sign()
                 else:
-                    ip = self.reg.device(f"{login}-laptop")["ip"]
-                    self.assertEqual(self.o.rekey(f"{login}-laptop")["ip"], ip)
-                    self.assertEqual(self.allowed(f"{login}-laptop", user=login, pw=PW), "device_disabled")
-                    self.o.device_enable(f"{login}-laptop")
-                self.assertIs(self.allowed(f"{login}-laptop", user=login, pw=PW), True)
+                    self.assertIsNone(self.reg.one("SELECT 1 FROM devices WHERE cn=?", cn))
+                    self.add(login, mode="cert-pass")
+                self.assertEqual(self.findings(), [])
+                self.assertIs(self.allowed(cn, user=login, pw=PW), True)
+                self.assertEqual(list(self.p.pending.iterdir()), [])
 
     def test_rekey(self):
-        for at, works in (("before-sign", True), ("signed", True), ("profile", True), ("switch", False), ("switched", False), ("ca-revoked", False)):
+        for at in ("key", "requested", *self.IMPORT[:4], "switch", *self.IMPORT[4:]):
             with self.subTest(at=at):
-                dev = "d" + at.replace("-", "")
+                dev, cn = "d" + at, f"robert-d{at}"
                 self.add(dev=dev)
-                old = self.reg.device(f"robert-{dev}")["sha256"]
-                op = self.crash(at, self.o.rekey, f"robert-{dev}")
-                self.assertEqual(self.allowed(f"robert-{dev}", old) is True, works)
-                self.recover(op)
-                self.assertEqual(self.allowed(f"robert-{dev}", old) is True, works)
-                self.o.rekey(f"robert-{dev}")
-                self.o.device_enable(f"robert-{dev}")
-                self.assertIs(self.allowed(f"robert-{dev}"), True)
+                old = self.reg.device(cn)["sha256"]
+                op = self.crash(at, self.o.rekey, cn)
+                self.assertEqual(self.allowed(cn, old) is True, at not in ("switch", "switched", "published"))
+                self.o.recover(op)
+                self.o.ca_sign() if at not in ("key", "requested") else self.o.rekey(cn)
+                self.assertIsNot(self.allowed(cn, old), True)
+                self.assertIs(self.allowed(cn), True)
+                self.assertEqual(self.findings(), [])
 
     def test_remove(self):
-        for at in ("denied", "ca-revoked", "revoked"):
+        for at in ("denied", "revoked"):
             with self.subTest(at=at):
                 self.add(dev="r")
                 op = self.crash(at, self.o.device_remove, "robert-r")
@@ -610,6 +703,9 @@ class Interface(Base):
         def tell(self, text):
             self.said.append(text)
 
+        def unlock(self, a, ca, optional=False):
+            ca.password = CAPW  # wpisywanie hasła CA na terminalu sprawdza laboratorium
+
         def ask(self, prompt):
             if not self.answers:
                 raise KeyboardInterrupt
@@ -628,7 +724,7 @@ class Interface(Base):
         c, out, _ = self.run_cli("add", "robert", "--device", "laptop", "--auth", "cert", "--json")
         self.assertEqual((c, json.loads(out)["data"]["ip"]), (0, "10.203.47.10"))
         self.assertEqual(self.run_cli("add", "robert", "--device", "laptop", "--auth", "cert")[0], 3)
-        for argv in (["list"], ["show", "robert"], ["devices", "robert"], ["ip", "list"], ["ip", "free"], ["expiry"], ["audit"], ["sessions"], ["settings", "show"], ["mfa", "status", "robert"]):
+        for argv in (["list"], ["show", "robert"], ["devices", "robert"], ["ip", "list"], ["ip", "free"], ["expiry"], ["audit"], ["sessions"], ["ca", "status"], ["settings", "show"], ["mfa", "status", "robert"]):
             for extra in ([], ["--json"]):
                 c, out, err = self.run_cli(*argv, *extra)
                 self.assertEqual((c, err), (0, ""), argv)
@@ -645,7 +741,7 @@ class Interface(Base):
 
     def test_menu(self):
         #                      dodaj, login, urządzenie, metoda, ip, dni; lista; token; koniec
-        c, out, err = self.run_cli("menu", answers=["1", "ewa", "tel", "1", "", "", "2", "19", "24h", "0"])
+        c, out, err = self.run_cli("menu", answers=["1", "ewa", "tel", "1", "", "", "2", "24", "24h", "0"])
         self.assertEqual((c, err), (0, ""))
         self.assertIn("ewa-tel", out)
         self.assertEqual(self.cfg.token_seconds, 86400)

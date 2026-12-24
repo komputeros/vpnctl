@@ -41,6 +41,15 @@ CREATE TABLE operations(
 CREATE TABLE audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, actor TEXT NOT NULL, operation TEXT, action TEXT NOT NULL,
   target TEXT NOT NULL, result TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}');
+""", """
+CREATE TABLE ca_requests(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK(kind IN('client','server')),
+  purpose TEXT NOT NULL CHECK(purpose IN('add','rekey','auth-set','renew','server')), device_id INTEGER REFERENCES devices(id),
+  operation TEXT NOT NULL REFERENCES operations(id), mode TEXT, cn TEXT NOT NULL, csr TEXT NOT NULL, days INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK(state IN('waiting','done','cancelled')), created TEXT NOT NULL, updated TEXT NOT NULL,
+  CHECK((kind='client') = (device_id IS NOT NULL)));
+CREATE UNIQUE INDEX request_waiting ON ca_requests(COALESCE(device_id,0)) WHERE state='waiting';
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """]
 
 
@@ -62,7 +71,7 @@ class Registry:
                 raise VpnctlError(f"Rejestr ma nowszy schemat ({v}) niż to wydanie ({len(MIGRATIONS)}).", 4)
             if v < len(MIGRATIONS):
                 if not create:
-                    raise VpnctlError(f"Rejestr wymaga migracji ({v} → {len(MIGRATIONS)}). Uruchom vpnctl init.", 4)
+                    raise VpnctlError(f"Rejestr wymaga migracji ({v} → {len(MIGRATIONS)}). Uruchom instalator tego wydania.", 4)
                 self.migrate(v)
         except sqlite3.DatabaseError as e:
             raise VpnctlError(f"Nie można odczytać rejestru: {e}.", 5)

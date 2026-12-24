@@ -3,8 +3,9 @@ IMAGE ?= ubuntu:24.04
 ARG := $(if $(ID),--id $(ID))
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: release test-unit lab-up lab-new lab-status lab-check lab-smoke lab-auth lab-reneg lab-i2 lab-token lab-guide lab-try lab-menu lab-connect lab-stop lab-destroy
+.PHONY: release release-key test-unit lab-up lab-new lab-status lab-check lab-smoke lab-auth lab-reneg lab-i2 lab-token lab-guide lab-try lab-menu lab-connect lab-stop lab-destroy
 release:        ; ./release.sh
+release-key:    ; ./release.sh key
 test-unit:      ; tests/unit/run.sh
 lab-up:         ; python3 lab/lab.py up $(ARG) --image $(IMAGE)
 lab-new:        ; python3 lab/lab.py up --new --image $(IMAGE)

@@ -1,0 +1,8 @@
+[Unit]
+Description=vpnctl: terminy CRL i certyfikatów oraz stan usług
+ConditionPathExists=/etc/openvpn/certificates/server.crt
+
+[Service]
+Type=oneshot
+# Ostrzeżenie kończy usługę błędem, więc widać je w systemctl --failed. Własne powiadomienie: drop-in z OnFailure=
+ExecStart=/usr/local/sbin/vpnctl monitor
