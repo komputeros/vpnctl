@@ -1,0 +1,25 @@
+[Unit]
+Description=vpnctl: weryfikacja logowania VPN
+Requires=vpnctl-authd.socket
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/vpnctl/vpnctl_authd.py
+User=vpn-auth
+Group=vpn-auth
+# odczyt CCD
+SupplementaryGroups=vpn-svc
+Restart=on-failure
+UMask=0077
+MemoryMax=256M
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vpn-auth/totp
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=@system-service

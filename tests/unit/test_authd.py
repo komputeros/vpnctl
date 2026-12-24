@@ -86,6 +86,7 @@ class Decide(unittest.TestCase):
 
     def test_login_and_scratch_code(self):
         self.assertEqual(self.go("cert-pass", "adam", PW), "login_mismatch")
+        self.assertEqual(self.go("cert-pass", "", PW), "credentials_missing")
         self.assertEqual(self.go("cert-totp", "robert", "12345678"), "otp_format")
         self.assertEqual(self.go("cert-totp", "robert", "１２３４５６"), "otp_format")
 

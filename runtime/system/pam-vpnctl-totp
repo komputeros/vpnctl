@@ -1,0 +1,3 @@
+# Tylko vpnctl-authd. Bez nullok: brak sekretu oznacza odmowę.
+auth     required pam_google_authenticator.so user=vpn-auth secret=/var/lib/vpn-auth/totp/${USER}
+account  required pam_permit.so

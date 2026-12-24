@@ -1,26 +1,35 @@
 #!/usr/bin/python3 -I
 """auth-user-pass-verify via-file dla OpenVPN. Działa jako vpn-svc i sam o niczym nie decyduje.
 
-Przekazuje dane do vpnctl-authd przez gniazdo Unix i odracza odpowiedź (kod 2), więc
-weryfikacja hasła nie zatrzymuje innych sesji. Każdy błąd oznacza odmowę. Brak zapisu
-do auth_control_file też jest odmową, bo OpenVPN nie wpuszcza sesji oczekującej.
+Przekazuje dane do vpnctl-authd przez gniazdo Unix. Na szybką odpowiedź czeka na miejscu,
+bo odroczenie przy renegocjacji wstrzymuje ruch klienta na około 10 s (docs/ADR-001-auth.md).
+Wolniejszą, czyli liczenie skrótu hasła, odracza kodem 2, żeby nie zatrzymywać innych sesji.
+Każdy błąd oznacza odmowę. Brak zapisu do auth_control_file też jest odmową, bo OpenVPN
+nie wpuszcza sesji oczekującej.
 """
 import json
 import os
+import select
 import socket
 import sys
 
 SOCKET = "/run/vpnctl-auth/authd.sock"
 TIMEOUT = 10
+SYNC_WAIT = 0.2  # tyle najwyżej może czekać cały proces OpenVPN
 ENV = ("common_name", "tls_digest_sha256_0", "tls_serial_hex_0", "session_id", "session_state")
 
 
-def ask(req):
+def send(req):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(TIMEOUT)
+    s.settimeout(SYNC_WAIT)
     s.connect(SOCKET)
     s.sendall(json.dumps(req).encode())
     s.shutdown(socket.SHUT_WR)
+    return s
+
+
+def answer(s):
+    s.settimeout(TIMEOUT)
     out = b""
     while len(out) < 4096:
         part = s.recv(4096)
@@ -40,12 +49,15 @@ def main():
     if len(raw) > 4096 or len(lines) != 3 or lines[2] != "":
         return 1
     req["username"], req["password"] = lines[0], lines[1]
+    s = send(req)
+    if select.select([s], [], [], SYNC_WAIT)[0]:
+        return 0 if answer(s) is True else 1
     if os.fork():
         return 2
     allow = False
     try:
         os.setsid()
-        allow = ask(req) is True
+        allow = answer(s) is True
     except BaseException:
         allow = False
     try:

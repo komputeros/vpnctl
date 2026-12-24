@@ -103,6 +103,8 @@ def main():
                     res["state"], res["reason"] = "auth_failed", "AUTH_FAILED"
                     if req.get("hold") and hold_until is None or not req.get("hold"):
                         stop = True
+                elif ln.startswith(">PASSWORD:Auth-Token:") and req.get("want_token"):
+                    res["token"] = ln.split(":", 2)[2]  # syntetyczny, do testu przeniesienia tokenu
                 elif ln.startswith(">STATE:"):
                     f = ln[7:].split(",")
                     if f[1] == "CONNECTED":
