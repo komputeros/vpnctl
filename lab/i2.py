@@ -304,7 +304,9 @@ KILLER = """import sqlite3, subprocess, sys, time
 login, kind, delay = sys.argv[1], sys.argv[2], float(sys.argv[3])
 p = subprocess.Popen(['vpnctl', 'add', login, '--device=x', '--auth=cert', '--ca-pass-file=/root/ca.pass'], stdout=-3, stderr=-3)
 db = sqlite3.connect('file:/var/lib/vpnctl/vpnctl.db?mode=ro', uri=True)
-while p.poll() is None and not db.execute("SELECT 1 FROM operations WHERE status='running' AND kind=?", (kind,)).fetchone():
+count = lambda: db.execute("SELECT COUNT(*) FROM operations WHERE kind=?", (kind,)).fetchone()[0]
+n = count()
+while p.poll() is None and count() == n:
     time.sleep(0.001)
 time.sleep(delay)
 p.kill()
