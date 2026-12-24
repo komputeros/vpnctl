@@ -300,16 +300,23 @@ s = socket.create_connection(('{host}', {port}), 3, ('{src}', 0)); s.sendall(b'G
         lab.sh("c2", "systemctl stop labweb8081 labweb8082", check=False)
 
 
+KILLER = """import sqlite3, subprocess, sys, time
+login, kind, delay = sys.argv[1], sys.argv[2], float(sys.argv[3])
+p = subprocess.Popen(['vpnctl', 'add', login, '--device=x', '--auth=cert', '--ca-pass-file=/root/ca.pass'], stdout=-3, stderr=-3)
+db = sqlite3.connect('file:/var/lib/vpnctl/vpnctl.db?mode=ro', uri=True)
+while p.poll() is None and not db.execute("SELECT 1 FROM operations WHERE status='running' AND kind=?", (kind,)).fetchone():
+    time.sleep(0.001)
+time.sleep(delay)
+p.kill()
+p.wait()
+"""
+
+
 def serial_failures():
     """S03, S04, P02 i pełna pula. Zmieniają stan całego serwera, więc po kolei."""
     ids = []
-    t0 = time.time()
-    il.v("add", "miara", "--device=x", "--auth=cert")
-    full = time.time() - t0
-    ids = []
-    for i in range(24):  # SIGKILL w różnych chwilach, od startu do publikacji. Następne add samo kończy przerwany import.
-        delay = full * (i + 4) / 26
-        lab.sh("srv", f"timeout -s KILL {delay:.2f} vpnctl add kill{i} --device=x --auth=cert --ca-pass-file=/root/ca.pass >/dev/null 2>&1", check=False)
+    for i in range(24):  # na zmianę: przygotowanie żądania (add) i wydanie profilu (ca-import). Następne add samo kończy przerwany import.
+        lab.sh("srv", f"python3 - kill{i} {('add', 'ca-import')[i % 2]} {i * 0.003:.3f}", data=KILLER.encode())
         ids += [t for c, t in il.findings(code=None) if c == "operation_incomplete" and t not in ids]
     phases = lab.out("srv", """python3 -c "
 import sqlite3

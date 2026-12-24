@@ -400,6 +400,7 @@ sudo vpnctl sessions
 |---|---|---|
 | Zgubione lub skradzione urządzenie | `sudo vpnctl rekey anna-laptop --lost` | Od razu, przed podpisem |
 | Planowa wymiana klucza | `sudo vpnctl rekey anna-laptop` | Po imporcie z CA, w wariancie lokalnym od razu |
+| Inna metoda logowania | `sudo vpnctl auth set anna-laptop cert-pass` | Po imporcie z CA, w wariancie lokalnym od razu |
 | Odejście pracownika | `sudo vpnctl user remove anna` | Od razu |
 | Nowy telefon z TOTP, osoba zdalna | `sudo vpnctl mfa reset anna --file png` | Profil zostaje, logowanie czeka na `mfa confirm` |
 

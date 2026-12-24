@@ -178,6 +178,19 @@ def g_totp():
     rec("TOTP", db == [b"0", b"0"], "sekretu nie ma w bazie ani w dzienniku")
 
 
+KILLER = """import sqlite3, subprocess, sys, time
+p = subprocess.Popen(['vpnctl', 'ca', 'import', '/root/odp.json'], stdout=-3, stderr=-3)
+db = sqlite3.connect('file:/var/lib/vpnctl/vpnctl.db?mode=ro', uri=True)
+done = lambda: db.execute("SELECT COUNT(*) FROM operations WHERE kind='ca-import'").fetchone()[0]
+n = done()
+while p.poll() is None and done() == n:
+    time.sleep(0.001)
+time.sleep(float(sys.argv[1]))
+p.kill()
+p.wait()
+"""
+
+
 def g_cycle():
     """P01, P02, P03, S03 przy osobnej CA."""
     il.v("add", "ela", "--device=a", "--auth=cert"), il.v("add", "ela", "--device=b", "--auth=cert")
@@ -221,19 +234,14 @@ def g_cycle():
     for i in range(6):
         il.v("add", "ela", f"--device=k{i}", "--auth=cert")
     sign(export())
-    t0 = time.time()
-    lab.sh("srv", "vpnctl --version")
-    for i in range(12):
-        lab.sh("srv", f"timeout -s KILL {time.time() - t0 + i * 0.12:.2f} vpnctl ca import /root/odp.json >/dev/null 2>&1", check=False)
-        t0 = time.time()
-        lab.sh("srv", "vpnctl --version")
-    left = [t for c, t in il.findings(code=None) if c == "operation_incomplete"]
-    for i in left:
-        il.v("recover", "--operation", i)
+    left = []
+    for i in range(12):  # SIGKILL w trakcie otwartej operacji importu
+        lab.sh("srv", f"python3 - {i * 0.012:.3f}", data=KILLER.encode())
+        left += [t for c, t in il.findings(code=None) if c == "operation_incomplete" and t not in left]
     il.v("ca", "import", "/root/odp.json")
     act = [x for x in il.v("list") if x["cn"].startswith("ela-k") and x["effective_status"] == "active"]
     clean = il.v("audit", code=None)
-    rec("S03", len(act) == 6 and clean == {"findings": []}, "import przerywany SIGKILL: powtórzenie kończy pracę, audit czysty", f"przerwane={len(left)}")
+    rec("S03", left and len(act) == 6 and clean == {"findings": []}, "import przerywany SIGKILL: powtórzenie kończy pracę, audit czysty", f"przerwane={len(left)}")
     keys = lab.out("srv", "ls -A /var/lib/vpnctl/pending | grep -v totp; ls -A /run/vpnctl/work; grep -rlE '^-----BEGIN ([A-Z]+ )?PRIVATE KEY' /var/lib/vpnctl /opt/vpnctl /etc/vpnctl", check=False).split()
     rec("P03", keys == [], "po wydaniu nie ma dodatkowych kopii kluczy", keys)
     lab.sh("srv", "touch -d '1 hour ago' /run/vpnctl/export/*; systemctl start vpnctl-export-clean.service")
