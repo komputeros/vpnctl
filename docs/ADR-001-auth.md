@@ -71,6 +71,13 @@ Tryb `cert` nie podlega temu limitowi, bo nie ma składnika do ponownego podania
 
 OpenVPN ma też własny limit: token nieodnawiany dłużej niż dwukrotność `reneg-sec` wygasa. Po około 2 godzinach uśpienia urządzenie prosi więc o ponowne logowanie niezależnie od ustawienia. To wynika z dokumentacji OpenVPN, nie z naszego pomiaru.
 
+Zmierzono w laboratorium na trzech systemach (`make lab-token`, renegocjacja co 60 s):
+
+- Skrócenie z 8 h do 5 min nie rozłączyło nikogo. Token został odrzucony przy pierwszej renegocjacji po 5 minutach od logowania.
+- Wydłużenie z 5 min do 1 h zadziałało na token wydany wcześniej.
+- Po 75 s bez sieci klient wrócił sam, z tym samym adresem i bez pytania o kod.
+- Po restarcie OpenVPN trzeba było podać pełne dane, a tryb `cert` wrócił sam.
+
 ## Ograniczenia i dalsze sprawdzenia
 
 - Ważny token pozwala temu samemu urządzeniu połączyć się ponownie bez hasła i TOTP do końca ważności tokenu. To wygoda po uśpieniu, ale też decyzja dotycząca bezpieczeństwa.

@@ -2,7 +2,7 @@
 
 Zarządzanie klientami OpenVPN Community: urządzenia, stałe adresy, cztery metody logowania (certyfikat, z hasłem, z kodem TOTP, z hasłem i kodem), polecenia i menu po polsku.
 
-**To prototyp laboratoryjny, nie wersja do wdrożenia.** Wyniki testów i otwarte decyzje: [docs/STATUS.md](docs/STATUS.md). Projekt logowania: [docs/ADR-001-auth.md](docs/ADR-001-auth.md). Plan: [PLAN.md](PLAN.md).
+**To prototyp po testach w kontenerach.** Nadaje się do wypróbowania i małego pilotażu. Wyniki testów i otwarte decyzje: [docs/STATUS.md](docs/STATUS.md). Projekt logowania: [docs/ADR-001-auth.md](docs/ADR-001-auth.md). Plan: [PLAN.md](PLAN.md).
 
 ## Wypróbowanie w laboratorium
 

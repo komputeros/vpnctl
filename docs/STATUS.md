@@ -1,6 +1,6 @@
 # Stan prac
 
-Data: 24.12.2026. @@ETAP@@ To prototyp laboratoryjny, nie wersja do wdrożenia.
+Data: 24.12.2026. Gotowe: laboratorium, logowanie, rejestr, polecenia i menu (L0–L2, I1, I2) oraz minimalny instalator z [instrukcją wdrożenia](WDROZENIE.md). Etap I3 nie jest rozpoczęty. To prototyp po testach w kontenerach. Braki przed produkcją wymienia „Zanim wdrożysz” w instrukcji.
 
 ## Środowisko
 
@@ -14,10 +14,36 @@ Host: Linux Mint 22.3, jądro 6.8.0-163, LXD 6.10.3 (snap), bez sudo. Każdy lab
 | easy-rsa | 3.1.7 | 3.2.5 | 3.2.2 |
 | libpam-google-authenticator | 20191231 | 20250213 | 20191231 |
 
-@@I2@@
+## Wyniki końcowe: I1, I2 i instrukcja
+
+Kod: commit `c2a02a6`, vpnctl 0.3.0. Commit `11219b8` zmienia tylko sprzątanie w skrypcie laboratorium, a vpnctl jest ten sam. Na nim wykonano testy vpnctl na Ubuntu 24.04, testy ważności logowania i pomiary M01.
+
+| Testy | Ubuntu 24.04 | Ubuntu 26.04 | Debian 13 |
+|---|---|---|---|
+| Jednostkowe, na hoście | 57 z 57 | – | – |
+| Logowanie: macierz 4 × 4, A01–A07, kontrole | 2 × 88 z 88 | 2 × 88 z 88 | 2 × 88 z 88 |
+| vpnctl (`make lab-i2`) | 89 z 89 | 89 z 89 | 89 z 89 |
+| Ważność logowania i A10 (`make lab-token`) | 12 z 12 | 12 z 12 | 12 z 12 |
+| M01: wpływ logowań na inną sesję | PASS, przerwa do 0,26 s | PASS, przerwa do 0,21 s | PASS, przerwa do 0,24 s |
+| Instrukcja wdrożenia na czystym systemie | 31 z 31 | NOT RUN | 31 z 31 |
+
+Logowanie sprawdzono dwa razy: z tokenami sesji i bez nich.
+
+Zestaw vpnctl obejmuje A08 (usunięta, nieczytelna, uszkodzona i nieważna CRL podczas pracy), A09, N01–N07, P04, S02–S04, menu i wszystkie polecenia. P01–P03, S01 i S05 są sprawdzone częściowo, ich pełna wersja należy do I3 i I4. Test ważności obejmuje skrócenie i wydłużenie czasu przy trwających sesjach, 75 s bez sieci i restart OpenVPN (A10).
+
+**NOT RUN:** S06–S08, klient na hoście, OpenVPN Connect na Windows, Androidzie i iOS, IPv6, serwer poza kontenerem.
+
+### Błędy znalezione i naprawione
+
+- Nagłe przerwanie podpisu certyfikatu psuło bazę Easy-RSA. vpnctl naprawia ją teraz sam.
+- Przy braku pliku CRL OpenVPN używał listy z pamięci. Teraz logowanie jest odrzucane.
+- Dwa polecenia naraz dawały błąd listy sesji, a rozłączenie przy obciążeniu mogło zgłosić niepowodzenie. Wykryte na `ebf70e0` (Ubuntu 26.04: 76 PASS, 2 przerwane grupy).
+- Paczka wydania miała prawo zapisu dla grupy, więc instalator ją odrzucał.
+- Instrukcja odtwarzania kopii przenosiła dwa katalogi o tej samej nazwie w jedno miejsce.
+
 ## Wyniki L0–L2
 
-Końcowe przebiegi z 24.12.2026 na jednej wersji kodu autoryzacji, wyniki jednakowe na wszystkich trzech systemach:
+Rozbicie testów logowania. Wyniki są jednakowe na wszystkich trzech systemach. L0 i L1 pochodzą z wcześniejszego etapu i nie były powtarzane na wersji końcowej:
 
 | Testy | PASS | FAIL | BLOCKED | Uwagi |
 |---|---|---|---|---|
@@ -26,9 +52,8 @@ Końcowe przebiegi z 24.12.2026 na jednej wersji kodu autoryzacji, wyniki jednak
 | Macierz 4 × 4 | 16 z 16 | 0 | 0 | Osobno z tokenami i bez nich |
 | A01–A07 | 59 z 59 | 0 | 0 | A01: 5, A02: 2, A03: 6, A04: 16, A05: 5, A06: 11, A07: 14. Z tokenami i bez nich |
 | Kontrole pozytywne | 12 z 12 | 0 | 0 | Z tokenami i bez nich |
-| M01: wpływ 4 logowań na inną sesję | 1 z 1 | 0 | 0 | Największa przerwa 0,23–0,42 s |
+| M01: wpływ 4 logowań na inną sesję | 1 z 1 | 0 | 0 | Największa przerwa 0,21–0,26 s |
 | Renegocjacja z TOTP | zmierzona | – | – | Tylko Ubuntu 24.04, wyniki w ADR-001 |
-| Testy jednostkowe (L2) | 11 z 11 | 0 | 0 | Na hoście |
 
 Wcześniejsze niepowodzenia, już naprawione:
 
@@ -51,8 +76,9 @@ make lab-status
 make lab-smoke ID=<id>              # L1
 make lab-auth ID=<id> TOKENS=1      # L2; bez TOKENS wariant bez tokenów
 make lab-reneg ID=<id>              # pomiar renegocjacji
-make lab-i2 ID=<id>                 # I1 i I2: vpnctl z prawdziwym klientem, około 5 min
-make lab-token ID=<id>              # ważność tokenu i A10, około 9 min
+make lab-i2 ID=<id>                 # I1 i I2: vpnctl z prawdziwym klientem, około 8 min
+make lab-token ID=<id>              # ważność tokenu i A10, około 10 min
+make lab-guide IMAGE=images:debian/13  # dosłowna próba instrukcji na nowych kontenerach, około 5 min
 make lab-stop ID=<id>
 make lab-destroy ID=<id>            # tylko własne kontenery, po sprawdzeniu oznaczenia
 ```
@@ -61,8 +87,8 @@ Klucze testowe i stan labów leżą poza repozytorium, w `~/.local/state/vpnctl-
 
 ## Decyzje do podjęcia przed I3
 
-1. Miejsce klucza CA. Na razie Easy-RSA działa na serwerze VPN jako adapter testowy (`vpnctl init --local-ca`). To nie jest wybór produkcyjny.
-2. Sposób odświeżania CRL. Testowa CRL jest ważna 30 dni, a po jej wygaśnięciu serwer odrzuci wszystkie nowe połączenia.
+1. Miejsce klucza CA. Na razie leży na serwerze VPN bez hasła (`--local-ca`). Bezpieczniejsza jest osobna maszyna.
+2. Odświeżanie CRL przy osobnej CA. Teraz robi to codziennie zegar na serwerze. CRL jest ważna 30 dni, a po jej wygaśnięciu serwer odrzuci wszystkie nowe połączenia.
 3. Ważność starego profilu po wymianie klucza. Teraz stary przestaje działać od razu.
 4. Sposób rejestracji TOTP u pracowników zdalnych. Teraz kod QR widać tylko na terminalu administratora.
 

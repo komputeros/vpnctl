@@ -382,8 +382,8 @@ Etap zaliczenia zależy od dostępności testowanej funkcji:
 |---|---|
 | L2 | A01–A07 oraz pomiar renegocjacji z TOTP |
 | I1 | S02 |
-| I2 | A09, A10, N01–N07, P04, S03–S04 |
-| I3 | A08, P01–P03 |
+| I2 | A08, A09, A10, N01–N07, P04, S03–S04 |
+| I3 | P01–P03 |
 | I4 | S01, S06, S07, końcowy test klienta na hoście i S08 |
 | I5 | Kontrola monitoringu, kopii i odtworzenia |
 | Każdy | S05 |
@@ -431,8 +431,8 @@ Dla Windows, Androida i iOS zapisz wersję systemu oraz OpenVPN Connect. Na każ
 - [x] L0 — raport hosta, wybrany backend, identyfikator labu, obrazy i test TUN w kontenerach serwera i klientów.
 - [x] L1 — działający tunel między kontenerami, powtarzalne połączenie i sprzątanie, na Ubuntu 24.04, Ubuntu 26.04 i Debianie 13.
 - [x] L2 — decyzja o autoryzacji poparta macierzą 4 × 4 i A01–A07, zmierzona renegocjacja z TOTP, jawnie opisane ograniczenia.
-- [ ] I1 — testy jednostkowe rejestru, walidacji, adresacji i kontroli praw.
-- [ ] I2 — CLI i menu, trwałe operacje, zarządzanie klientami, sesjami oraz automatyczne testy.
+- [x] I1 — testy jednostkowe rejestru, walidacji, adresacji i kontroli praw.
+- [x] I2 — CLI i menu, trwałe operacje, zarządzanie klientami, sesjami oraz automatyczne testy.
 - [ ] I3 — cały cykl życia certyfikatu i profilu, separacja CA i odtworzenie po awarii.
 - [ ] I4 — wydanie, instalacja na czystych kontenerach wspieranych systemów, powtórne wdrożenie i rollback, końcowy test klienta na hoście uruchomiony przez użytkownika.
 - [ ] I5 — audyt, Zabbix, kopie, test odtworzenia i raport wpływu na hosta.
