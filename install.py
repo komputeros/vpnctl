@@ -331,6 +331,8 @@ def move(target, paths, what):
 
 def upgrade(a, paths):
     now = version(OPT / "current")
+    for old in OPT.glob(".upgrade-*"):
+        shutil.rmtree(old)
     work = Path(tempfile.mkdtemp(prefix=".upgrade-", dir=OPT))
     try:
         tree = unpack(a, work)

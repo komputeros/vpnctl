@@ -187,6 +187,8 @@ class Operations:
         """Najpierw pełna kontrola wszystkiego, potem zmiany. Przerwany import wystarczy powtórzyć."""
         with self._op("ca-import", "ca") as op:
             work, path, crl_path = self.paths.work / op, self.paths.certs / "ca.crt", self.paths.certs / "crl.pem"
+            for old in self.paths.work.glob("*"):  # po przerwanym imporcie, który to wywołanie kończy
+                shutil.rmtree(old)
             work.mkdir(mode=0o700, parents=True)
             try:
                 try:
@@ -696,6 +698,9 @@ class Operations:
                 removed.append(f.name)
         with self.lock():
             self._sweep()
+            for f in self.paths.pending.glob("*.totp"):  # niepotwierdzony przez 7 dni: trzeba wydać nowy
+                if f.stat().st_mtime < time.time() - 7 * 86400:
+                    remove_file(f)
         return {"removed": removed}
 
     def _sweep(self):

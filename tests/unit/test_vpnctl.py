@@ -315,6 +315,14 @@ class Life(Base):
         self.o.mfa_offer("robert", secret, fmt, body)
         self.o.user_remove("robert")
         self.assertEqual((list(self.p.pending.iterdir()), f.exists()), ([], False))
+        self.o.add("ewa", "tel", "cert-totp", creds={"totp_file": (secret, fmt, body)})
+        waiting = next(self.p.pending.glob("*.totp"))
+        self.o.clean_exports()
+        self.assertTrue(waiting.exists())
+        os.utime(waiting, (time.time() - 8 * 86400,) * 2)
+        self.o.clean_exports()
+        self.assertFalse(waiting.exists())
+        self.assertIn("ewa", " ".join(x["target"] for x in audit.audit(self.cfg, self.p, self.reg, self.ca)))
 
     def test_monitor(self):
         self.add()

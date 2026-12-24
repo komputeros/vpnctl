@@ -68,6 +68,16 @@ def ca_tty(*argv, code=0, answers=(), ca_pass=CA_PASS):
     return r
 
 
+def gone(cn, timeout=5):
+    """Z interfejsu zarządzania: plik statusu serwer odświeża zbyt rzadko."""
+    end = time.time() + timeout
+    while any(x["cn"] == cn for x in il.v("sessions")):
+        if time.time() > end:
+            return False
+        time.sleep(0.3)
+    return True
+
+
 n_req = 0
 
 
@@ -136,7 +146,7 @@ def g_install():
     rec("CA", fp in r["out"].replace("\r", ""), "pierwszy import pokazuje ten sam odcisk co maszyna CA")
     d = il.v("doctor")["checks"]
     rec("CA", all(c["ok"] for c in d) and any("osobnej" in str(c) for c in d), "serwer działa po imporcie, doctor pokazuje osobną CA")
-    keys = lab.out("srv", "grep -rl 'PRIVATE KEY' /etc /var/lib /opt /run /root 2>/dev/null | grep -v '^/etc/ssl\\|^/etc/ssh'", check=False).split()
+    keys = lab.out("srv", "grep -rlE '^-----BEGIN ([A-Z]+ )?PRIVATE KEY' /etc /var/lib /opt /run /root 2>/dev/null | grep -v '^/etc/ssl\\|^/etc/ssh'", check=False).split()
     rec("CA", keys == ["/etc/openvpn/private/server.key"] and lab.sh("srv", "test -e /var/lib/vpnctl/ca/ca.key", check=False).returncode == 1, "na serwerze jest tylko klucz TLS serwera", keys)
     enc = lab.out("ca", "head -1 /home/vpnca/vpnctl-ca/ca.key; stat -c '%U %a' /home/vpnca/vpnctl-ca /home/vpnca/vpnctl-ca/ca.key").split("\n")
     rec("CA", "ENCRYPTED" in enc[0] and enc[1:3] == ["vpnca 700", "vpnca 600"], "klucz CA zaszyfrowany, prawa 700/600", enc[1:3])
@@ -184,7 +194,7 @@ def g_cycle():
     il.allowed("P01", "renew: nowy certyfikat ze starym kluczem, ten sam IP", "ela-a", a, {}, ip["ela-a"])
     h = il.hold("c1", "ela-a", a, {})
     il.v("rekey", "ela-a", "--lost", "--yes")
-    rec("P01", il.gone("ela-a", timeout=5), "rekey --lost kończy sesję od razu, bez udziału CA")
+    rec("P01", gone("ela-a"), "rekey --lost kończy sesję od razu, bez udziału CA")
     h.stop()
     r, d, _ = il.connect("c1", "ela-a", a, {})
     rec("P01", r["ip"] is None and d and "ok" not in d, "rekey --lost: stary profil odrzucony przed podpisem", ",".join(d))
@@ -195,7 +205,7 @@ def g_cycle():
     run(["lxc", "stop", f"local:{lab.name('ca')}"], timeout=90)
     h = il.hold("c1", "ela-b", b, {})
     n = il.v("device", "remove", "ela-b", "--yes")
-    rec("P02", n["sessions_closed"] == 1 and n["revocation"] == "pending" and il.gone("ela-b", timeout=5), "maszyna CA wyłączona: sesja zakończona od razu, unieważnienie czeka")
+    rec("P02", n["sessions_closed"] == 1 and n["revocation"] == "pending" and gone("ela-b"), "maszyna CA wyłączona: sesja zakończona od razu, unieważnienie czeka")
     h.stop()
     il.denied("P02", "maszyna CA wyłączona: dostęp odebrany", "ela-b", b, {}, "device_unknown")
     il.allowed("S07", "logowanie działa bez maszyny CA i bez katalogu projektu", "ela-a", il.profile("ela-a"), {}, ip["ela-a"])
@@ -223,8 +233,8 @@ def g_cycle():
     act = [x for x in il.v("list") if x["cn"].startswith("ela-k") and x["effective_status"] == "active"]
     clean = il.v("audit", code=None)
     rec("S03", len(act) == 6 and clean == {"findings": []}, "import przerywany SIGKILL: powtórzenie kończy pracę, audit czysty", f"przerwane={len(left)}")
-    keys = lab.out("srv", "ls -A /var/lib/vpnctl/pending /run/vpnctl/work; grep -rl 'PRIVATE KEY' /var/lib/vpnctl /opt/vpnctl /etc/vpnctl", check=False).split()
-    rec("P03", [k for k in keys if not k.endswith(":")] == [], "po wydaniu nie ma dodatkowych kopii kluczy", keys)
+    keys = lab.out("srv", "ls -A /var/lib/vpnctl/pending | grep -v totp; ls -A /run/vpnctl/work; grep -rlE '^-----BEGIN ([A-Z]+ )?PRIVATE KEY' /var/lib/vpnctl /opt/vpnctl /etc/vpnctl", check=False).split()
+    rec("P03", keys == [], "po wydaniu nie ma dodatkowych kopii kluczy", keys)
     lab.sh("srv", "touch -d '1 hour ago' /run/vpnctl/export/*; systemctl start vpnctl-export-clean.service")
     rec("P03", lab.out("srv", "ls -A /run/vpnctl/export") == "", "profile po terminie usunięte")
 
