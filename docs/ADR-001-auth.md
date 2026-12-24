@@ -76,7 +76,8 @@ Zmierzono w laboratorium na trzech systemach (`make lab-token`, renegocjacja co 
 - Skrócenie z 8 h do 5 min nie rozłączyło nikogo. Token został odrzucony przy pierwszej renegocjacji po 5 minutach od logowania.
 - Wydłużenie z 5 min do 1 h zadziałało na token wydany wcześniej.
 - Po 75 s bez sieci klient wrócił sam, z tym samym adresem i bez pytania o kod.
-- Po restarcie OpenVPN trzeba było podać pełne dane, a tryb `cert` wrócił sam.
+- Po restarcie OpenVPN token był odrzucany i trzeba było podać pełne dane.
+- Tryb `cert` działał bez przerwy mimo upływu ustawionego czasu.
 
 ## Ograniczenia i dalsze sprawdzenia
 
