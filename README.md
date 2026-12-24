@@ -36,6 +36,10 @@ Potrzebne: LXD dostępny bez sudo i Python 3. Wszystko dzieje się w trzech kont
 
 Pojedyncze polecenie zamiast menu: `lxc exec vpnctl-lab-e5d914-srv -- vpnctl list`. Pełna lista: `vpnctl --help`.
 
+## Wdrożenie na serwerze
+
+Instrukcja od czystego Debiana lub Ubuntu, z podziałem na maszyny i konta: [docs/WDROZENIE.md](docs/WDROZENIE.md). Przeczytaj najpierw „Zanim wdrożysz”.
+
 ## Czas ważności logowania
 
 Domyślnie 8 godzin. Zmiana działa od razu, bez restartu OpenVPN: `vpnctl settings token-lifetime 12h` albo menu „Ważność tokenu sesji”. Zakres od `5m` do `168h`.

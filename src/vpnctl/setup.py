@@ -23,6 +23,8 @@ pool_start = {c.pool[0]}
 pool_end = {c.pool[1]}
 # Adresy, których nie wolno przydzielać, po spacji
 exclude =
+# Sieci dostępne przez VPN, np. 192.168.1.0/24. Klient dostaje tylko trasę, ruch i NAT ustawia administrator
+routes = {routes}
 
 [server]
 instance = {c.instance}
@@ -42,6 +44,10 @@ warn_days = {c.warn_days}
 [export]
 ttl_minutes = {c.ttl_minutes}
 """
+
+
+def template(cfg):
+    return TEMPLATE.format(c=cfg, routes=" ".join(map(str, cfg.routes)), life=format_lifetime(cfg.token_seconds))
 
 
 def layout(paths):
@@ -66,7 +72,7 @@ def init(cfg, paths, ca, local_ca, actor="system", release="dev"):
     layout(paths)
     done = []
     if not paths.config.exists():
-        write_file(paths.config, TEMPLATE.format(c=cfg, life=format_lifetime(cfg.token_seconds)))
+        write_file(paths.config, template(cfg))
         done.append("konfiguracja")
     if not paths.db.exists():
         done.append("rejestr")

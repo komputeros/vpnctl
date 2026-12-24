@@ -401,6 +401,20 @@ class Life(Base):
             self.fails(5, profiles.validate, bad, "cert")
 
 
+class Routes(unittest.TestCase):
+    def test_push(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "c"
+            f.write_text("[network]\nroutes = 192.168.1.0/24, 172.16.0.0/16\n")
+            s = profiles.server(config.load(f))
+            self.assertIn('push "route 192.168.1.0 255.255.255.0"\npush "route 172.16.0.0 255.255.0.0"\n', s)
+            for bad in ("192.168.1.5/24", "10.203.0.0/16", "x"):
+                f.write_text(f"[network]\nroutes = {bad}\n")
+                with self.assertRaises(VpnctlError):
+                    config.load(f)
+        self.assertNotIn("push", profiles.server(config.load(None)))
+
+
 class Kill(unittest.TestCase):
     """Rozłączanie przez atrapę management: klient wraca od razu po zerwaniu."""
 

@@ -453,6 +453,10 @@ class Operations:
                 self._done(op, "ip-release", ip, previous_cn=r["cn"])
         return {"ip": ip, "previous_cn": r["cn"]}
 
+    def session_list(self):
+        with self.lock():  # socket zarządzania obsługuje jedno połączenie naraz
+            return self.sessions.list()
+
     def disconnect(self, cn):
         self.reg.device(cn)
         with self.lock():  # socket zarządzania obsługuje jedno połączenie naraz

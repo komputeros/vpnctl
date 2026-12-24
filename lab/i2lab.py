@@ -9,11 +9,8 @@ import server
 from authlab import AUTHD, totp
 from vpnlab import REPO, LabError
 
-OLD = """systemctl disable --now openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-export-clean.timer 2>/dev/null || true
-getent passwd vpn-svc >/dev/null || useradd --system --no-create-home --shell /usr/sbin/nologin vpn-svc
-getent passwd vpn-auth >/dev/null || useradd --system --no-create-home --shell /usr/sbin/nologin vpn-auth
-rm -rf /etc/vpnctl /var/lib/vpnctl /run/vpnctl /var/lib/vpn-auth /opt/vpnctl /etc/openvpn/ccd /etc/openvpn/certificates /etc/openvpn/private /etc/openvpn/vpnctl-policy
-install -d -m 0755 /opt/vpnctl /opt/vpnctl/lib /opt/vpnctl/lib/vpnctl /usr/local/libexec/vpnctl /etc/systemd/system/openvpn-server@vpnctl.service.d
+OLD = """systemctl disable --now openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-export-clean.timer vpnctl-crl-update.timer 2>/dev/null || true
+rm -rf /root/vpnctl-lab /etc/vpnctl /var/lib/vpnctl /run/vpnctl /var/lib/vpn-auth /opt/vpnctl /etc/openvpn/ccd /etc/openvpn/certificates /etc/openvpn/private /etc/openvpn/vpnctl-policy /etc/openvpn/server/vpnctl.conf
 """
 
 
@@ -46,28 +43,17 @@ class I2Lab:
         self.results, self.errors, self.out_lock = [], [], threading.Lock()
 
     def deploy(self, extra=""):
-        lab, rt = self.lab, REPO / "runtime"
+        lab = self.lab
         lab.packages("srv")
         lab.sh("srv", "set -e\n" + OLD)
         root = lambda p, m=0o644: (p.read_text(), "root", "root", m)
-        f = {f"/opt/vpnctl/lib/vpnctl/{p.name}": root(p) for p in (REPO / "src/vpnctl").glob("*.py")}
-        f |= {f"/etc/systemd/system/{n}": root(rt / "system" / n) for n in ("vpnctl-authd.socket", "vpnctl-authd.service", "vpnctl-export-clean.service", "vpnctl-export-clean.timer")}
-        f |= {"/usr/local/sbin/vpnctl": root(rt / "vpnctl", 0o755), "/usr/local/libexec/vpnctl/vpnctl-auth-helper": root(rt / "vpnctl-auth-helper", 0o755),
-              "/usr/local/libexec/vpnctl/vpnctl_authd.py": root(rt / "vpnctl_authd.py"),
-              "/etc/systemd/system/openvpn-server@vpnctl.service.d/vpnctl.conf": root(rt / "system/openvpn-dropin.conf"),
-              "/etc/tmpfiles.d/vpnctl.conf": root(rt / "system/tmpfiles.conf"), "/etc/pam.d/vpnctl-totp": root(rt / "system/pam-vpnctl-totp"),
-              "/usr/local/sbin/ptydrive": root(REPO / "lab/ptydrive.py", 0o755)}
-        lab.push("srv", f)
+        src = [REPO / "install.py", *(p for d in ("src", "runtime") for p in (REPO / d).rglob("*") if p.is_file() and "__pycache__" not in p.parts)]
+        lab.push("srv", {f"/root/vpnctl-lab/{p.relative_to(REPO)}": root(p) for p in src} | {"/usr/local/sbin/ptydrive": root(REPO / "lab/ptydrive.py", 0o755)})
         for r in ("c1", "c2"):
             lab.push(r, {"/usr/local/sbin/labclient": root(REPO / "lab/labclient.py", 0o755)})
             lab.sh(r, "rm -f /run/vpnctl-stop-*")
-        # Administrator ustawia tylko adres serwera, resztę tworzy init
-        lab.sh("srv", f"""set -e
-systemd-tmpfiles --create /etc/tmpfiles.d/vpnctl.conf; systemctl daemon-reload
-vpnctl init --local-ca >/dev/null
-sed -i 's/^remote =.*/remote = {self.srv}/' /etc/vpnctl/vpnctl.conf
-systemctl enable --now vpnctl-authd.socket vpnctl-export-clean.timer 2>/dev/null
-systemctl enable openvpn-server@vpnctl 2>/dev/null""")
+        # Ten sam instalator co w docs/WDROZENIE.md
+        lab.sh("srv", f"chmod -R go-w /root/vpnctl-lab; python3 -I /root/vpnctl-lab/install.py install --remote {self.srv} --local-ca")
         # status co 1 s służy tylko testom
         server.start(lab, lab.out("srv", "vpnctl server-config") + "status /run/openvpn-server/vpnctl.status 1\n" + extra)
 

@@ -75,9 +75,10 @@ class Sessions:
         with Management(self.path) as m:
             return m.clients()
 
-    def kill(self, cns, halt, wait=8):
+    def kill(self, cns, halt, wait=20):
         """Kończy sesje podanych CN i sprawdza ich brak. Zwraca liczbę zakończonych sesji.
 
+        Każdą sesję kończymy raz: OpenVPN zamyka ją do 5 s później, a ponowienie mogłoby odliczać od nowa.
         Bez halt klient może od razu wrócić. Dotyczy to więc tylko połączeń istniejących na początku, także jeszcze
         nierozpoznanych (UNDEF). Późniejsze przeszły już kontrolę według nowej polityki.
         """
@@ -89,7 +90,7 @@ class Sessions:
                 now_ = m.clients()
                 first = {c["cid"] for c in now_} if first is None else first
                 for c in now_:
-                    if c["cn"] in cns and (halt or c["cid"] in first and c["cid"] not in seen) and re.fullmatch(r"\d+", c["cid"]):
+                    if c["cn"] in cns and c["cid"] not in seen and (halt or c["cid"] in first) and re.fullmatch(r"\d+", c["cid"]):
                         m.cmd(f"client-kill {c['cid']}{' HALT' if halt else ''}")
                         seen.add(c["cid"])
                 now_ = m.clients()

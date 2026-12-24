@@ -49,6 +49,7 @@ def validate(text, mode):
 
 
 def server(cfg):
+    routes = "".join(f'push "route {r.network_address} {r.netmask}"\n' for r in cfg.routes)
     return f"""# Wygenerowane przez vpnctl. Ustawienia zmieniaj w /etc/vpnctl/vpnctl.conf.
 proto udp4
 port {cfg.port}
@@ -84,5 +85,5 @@ auth-user-pass-optional
 tmp-dir /run/vpnctl-tmp
 # Górna granica. Właściwą ważność (vpnctl settings token-lifetime) sprawdza vpnctl-authd.
 auth-gen-token {TOKEN_MAX} external-auth
-verb 3
+{routes}verb 3
 """

@@ -185,7 +185,7 @@ def c_show(a, o, t):
 
 
 def c_sessions(a, o, t):
-    return [{k: v for k, v in s.items() if k != "cid"} for s in o.sessions.list() if s["ip"]]
+    return [{k: v for k, v in s.items() if k != "cid"} for s in o.session_list() if s["ip"]]
 
 
 def c_expiry(a, o, t):
@@ -266,7 +266,7 @@ def c_doctor(a, o, t):
     test("wolne miejsce", lambda: shutil.disk_usage(o.paths.state).free > 50 * 2 ** 20)
     for u in (f"openvpn-server@{o.cfg.instance}.service", "vpnctl-authd.socket"):
         test(u, lambda u=u: subprocess.run(["systemctl", "is-active", "--quiet", u]).returncode == 0)
-    test("socket zarządzania", lambda: f"sesje: {len(o.sessions.list())}")
+    test("socket zarządzania", lambda: f"sesje: {len(o.session_list())}")
     if not all(r["ok"] for r in out):
         raise VpnctlError("Kontrola wykryła problemy.", 4, checks=out)
     return {"checks": out}

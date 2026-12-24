@@ -16,7 +16,7 @@ NEEDS = {"cert": (False, False), "cert-pass": (True, False), "cert-totp": (False
 
 DEFAULTS = {
     "network": {"subnet": "10.203.47.0/24", "server_ip": "10.203.47.1", "pool_start": "10.203.47.10",
-                "pool_end": "10.203.47.250", "exclude": ""},
+                "pool_end": "10.203.47.250", "exclude": "", "routes": ""},
     "server": {"instance": "vpnctl", "remote": "", "port": "1194", "name": "vpnctl-server"},
     "auth": {"token_lifetime": "8h"},
     "certificates": {"days": "365", "warn_days": "30"},
@@ -55,6 +55,7 @@ class Config:
     days: int
     warn_days: int
     ttl_minutes: int
+    routes: tuple = ()
     raw: dict = field(default_factory=dict, repr=False)
 
 
@@ -116,7 +117,9 @@ def load(path):
             raise ValueError("pula lub adres serwera poza podsiecią")
         c = Config(net, srv, (a, b), exc, s["instance"], s["remote"], int(s["port"]), s["name"],
                    parse_lifetime(cp["auth"]["token_lifetime"]), int(cp["certificates"]["days"]), int(cp["certificates"]["warn_days"]),
-                   int(cp["export"]["ttl_minutes"]))
+                   int(cp["export"]["ttl_minutes"]), tuple(ipaddress.IPv4Network(x) for x in n["routes"].replace(",", " ").split()))
+        if any(r.overlaps(net) for r in c.routes):
+            raise ValueError("network.routes nakłada się na podsieć VPN")
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", c.instance) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,63}", c.server_name):
             raise ValueError("nazwa instancji lub serwera")
         if c.remote and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", c.remote):
