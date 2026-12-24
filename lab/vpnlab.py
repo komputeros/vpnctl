@@ -130,7 +130,7 @@ class Lab:
         pk = " ".join(PACKAGES.get(role) or PACKAGES["client"])
         self.sh(role, f"""set -e
 export DEBIAN_FRONTEND=noninteractive
-if ! dpkg-query -W {pk} >/dev/null 2>&1; then
+if [ "$(dpkg-query -W -f '${{db:Status-Abbrev}}\n' {pk} 2>/dev/null | grep -c '^ii')" != {len(pk.split())} ]; then
   command -v cloud-init >/dev/null && cloud-init status --wait >/dev/null || true
   apt-get -q -o DPkg::Lock::Timeout=300 update
   apt-get -q -y -o DPkg::Lock::Timeout=300 install --no-install-recommends {pk}
