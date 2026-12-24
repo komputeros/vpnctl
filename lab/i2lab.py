@@ -9,7 +9,10 @@ import server
 from authlab import AUTHD, totp
 from vpnlab import REPO, LabError
 
-OLD = """systemctl disable --now openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-export-clean.timer vpnctl-crl-update.timer 2>/dev/null || true
+OLD = """# Po jednej: brak jednej jednostki zatrzymałby całe polecenie
+for u in openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-export-clean.timer vpnctl-crl-update.timer; do
+    systemctl disable --now $u 2>/dev/null || true
+done
 rm -rf /root/vpnctl-lab /etc/vpnctl /var/lib/vpnctl /run/vpnctl /var/lib/vpn-auth /opt/vpnctl /etc/openvpn/ccd /etc/openvpn/certificates /etc/openvpn/private /etc/openvpn/vpnctl-policy /etc/openvpn/server/vpnctl.conf
 """
 
