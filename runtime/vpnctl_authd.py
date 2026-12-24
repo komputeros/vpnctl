@@ -275,7 +275,8 @@ class Authenticator:
             known, since = self.tokens.get(sid, (None, 0))
             if not sid or known != bind:
                 raise Deny("token_not_bound")
-            if self.clock() - since >= self.token_lifetime():
+            # Tryb cert nie ma o co zapytać ponownie, a politykę i tak sprawdzamy przy każdej renegocjacji
+            if (need_pw or need_otp) and self.clock() - since >= self.token_lifetime():
                 raise Deny("token_expired")
             if state == "Authenticated" and MODES[dev["mode"]] != (False, False) and username != user["login"]:
                 raise Deny("login_mismatch")

@@ -76,23 +76,29 @@ class Sessions:
             return m.clients()
 
     def kill(self, cns, halt, wait=8):
-        """Kończy sesje podanych CN i sprawdza ich brak. Zwraca liczbę zakończonych sesji."""
-        cns, seen, end, clean = set(cns), set(), time.monotonic() + wait, 0
+        """Kończy sesje podanych CN i sprawdza ich brak. Zwraca liczbę zakończonych sesji.
+
+        Bez halt klient może od razu wrócić. Dotyczy to więc tylko połączeń istniejących na początku, także jeszcze
+        nierozpoznanych (UNDEF). Późniejsze przeszły już kontrolę według nowej polityki.
+        """
+        cns, first, seen, t0, clean = set(cns), None, set(), time.monotonic(), 0
         if not cns:
             return 0
         with Management(self.path) as m:
             while True:
-                mine = [c for c in m.clients() if c["cn"] in cns and c["cid"] not in seen or c["cn"] in cns and halt]
-                for c in mine:
-                    if not re.fullmatch(r"\d+", c["cid"]):
-                        continue
-                    m.cmd(f"client-kill {c['cid']}{' HALT' if halt else ''}")
-                    seen.add(c["cid"])
-                left = [c for c in m.clients() if c["cid"] in seen or halt and c["cn"] in cns]
+                now_ = m.clients()
+                first = {c["cid"] for c in now_} if first is None else first
+                for c in now_:
+                    if c["cn"] in cns and (halt or c["cid"] in first and c["cid"] not in seen) and re.fullmatch(r"\d+", c["cid"]):
+                        m.cmd(f"client-kill {c['cid']}{' HALT' if halt else ''}")
+                        seen.add(c["cid"])
+                now_ = m.clients()
+                left = [c for c in now_ if c["cid"] in seen or halt and c["cn"] in cns]
+                unknown = any(c["cid"] in first and c["cn"] == "UNDEF" for c in now_) and time.monotonic() < t0 + 3
                 # Druga kontrola wyłapuje sesję, która kończyła uwierzytelnianie w chwili blokady.
-                clean = 0 if left else clean + 1
+                clean = 0 if left or unknown else clean + 1
                 if clean == 2:
                     return len(seen)
-                if time.monotonic() > end:
+                if time.monotonic() > t0 + wait:
                     raise VpnctlError(f"Nie udało się zakończyć sesji: {', '.join(sorted({c['cn'] for c in left}))}.", 6)
                 time.sleep(0.4)

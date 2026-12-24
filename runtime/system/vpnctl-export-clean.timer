@@ -1,0 +1,9 @@
+[Unit]
+Description=vpnctl: co 5 minut usuń profile po terminie
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

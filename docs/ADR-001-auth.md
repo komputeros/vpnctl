@@ -17,7 +17,7 @@ klient → OpenVPN (vpn-svc): CA, daty, EKU, CRL, tls-crypt-v2
 2. `vpnctl-authd` rozpoznaje urządzenie po CN i odcisku SHA-256 certyfikatu, a tryb i oczekiwany login bierze z pliku polityki. Klient nie wybiera trybu ani konta.
 3. Wymagane są dokładnie te pola, które przewiduje tryb. Nadmiarowe dane też oznaczają odmowę.
 4. Zgoda powstaje w jednym miejscu, po wszystkich kontrolach. Brak pliku, wyjątek, limit czasu i niedziałający demon oznaczają odmowę.
-5. Zalecane jest `auth-gen-token 28800 external-auth` (patrz „Renegocjacja”). Wartość 8 godzin wymaga decyzji administratora.
+5. Tokeny sesji są włączone (`auth-gen-token … external-auth`). Decyzja użytkownika z 24.12.2026: domyślnie 8 godzin, z możliwością łatwej zmiany. Szczegóły są w części „Ważność tokenu”.
 
 ## Dlaczego nie standardowa wtyczka auth-pam
 
@@ -50,12 +50,29 @@ Domyślny `reneg-sec` to 3600 s, więc bez tokenów użytkownik TOTP podawałby 
 
 `external-auth` oznacza, że token nie zastępuje polityki: demon jest pytany przy każdej renegocjacji. Token jest powiązany w pamięci demona z urządzeniem, odciskiem certyfikatu, trybem oraz wersją urządzenia i użytkownika. Zmierzono, że blokada urządzenia i zmiana wersji polityki kończą sesję przy najbliższej renegocjacji, a token przeniesiony na inne urządzenie tego samego właściciela jest odrzucany.
 
+## Ważność tokenu
+
+Polecenie `vpnctl settings token-lifetime 8h` albo menu „Ważność tokenu sesji”. Zakres: od 5 minut do 168 godzin, zapis `8h` lub `90m`.
+
+Konfiguracja OpenVPN zawiera tylko stałą górną granicę 168 godzin. Właściwą wartość `vpnctl-authd` czyta z pliku polityki przy każdym użyciu tokenu. Dzięki temu zmiana:
+
+- działa od razu, bez edycji plików OpenVPN, bez restartu i bez rozłączania;
+- obejmuje też tokeny wydane wcześniej. Czas liczy się od zalogowania hasłem lub kodem, a nie od zmiany ustawienia;
+- przy skróceniu wymaga potwierdzenia, bo starsze sesje poproszą o ponowne logowanie przy najbliższej renegocjacji;
+- przy wydłużeniu przedłuża trwające sesje, o ile ich token jeszcze nie został odrzucony.
+
+Koniec ważności jest sprawdzany przy renegocjacji i ponownym połączeniu. Przy domyślnym `reneg-sec 3600` sesja może więc trwać do godziny dłużej niż ustawiony czas. Kto musi odebrać dostęp natychmiast, używa `device disable` lub `user disable`.
+
+Tryb `cert` nie podlega temu limitowi, bo nie ma składnika do ponownego podania. Polityka i tak jest sprawdzana przy każdej renegocjacji.
+
+OpenVPN ma też własny limit: token nieodnawiany dłużej niż dwukrotność `reneg-sec` wygasa. Po około 2 godzinach uśpienia urządzenie prosi więc o ponowne logowanie niezależnie od ustawienia. To wynika z dokumentacji OpenVPN, nie z naszego pomiaru.
+
 ## Ograniczenia i dalsze sprawdzenia
 
 - Ważny token pozwala temu samemu urządzeniu połączyć się ponownie bez hasła i TOTP do końca ważności tokenu. To wygoda po uśpieniu, ale też decyzja dotycząca bezpieczeństwa.
-- Blokada działa sama dopiero przy renegocjacji, domyślnie do godziny. Natychmiastowe rozłączenie przez management należy do I2 (A09).
-- Restart demona unieważnia powiązania tokenów. Klienci z hasłem lub TOTP muszą zalogować się ponownie przy następnej renegocjacji.
-- Zmiana hasła lub sekretu musi zwiększać wersję użytkownika. Zapewni to `vpnctl` w I2.
+- Sama polityka działa dopiero przy renegocjacji, domyślnie do godziny. Dlatego `vpnctl` po blokadzie, resecie hasła lub TOTP i zmianie metody od razu rozłącza sesje przez management (A09).
+- Restart demona lub OpenVPN unieważnia tokeny. Klienci z hasłem lub TOTP muszą zalogować się ponownie przy następnej renegocjacji.
+- Zmiana hasła lub sekretu zwiększa odpowiednią wersję w polityce użytkownika, więc tokeny sprzed zmiany przestają działać. Zmiana hasła nie dotyczy urządzeń, które go nie używają.
 - Helper uruchamia Pythona przy każdym logowaniu, więc działa w procesie OpenVPN krótko blokująco. Duża liczba jednoczesnych logowań wymaga osobnego pomiaru.
 - Standardowy klient Linux sam zatrzymuje pusty login. Odmowę serwera dla tego przypadku potwierdza tylko test jednostkowy.
 - Nie testowano OpenVPN Connect. Jego obsługa static-challenge, tokenów i nadmiarowych danych w trybie `cert` jest niepotwierdzona.

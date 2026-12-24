@@ -40,7 +40,7 @@ def main():
     with open(os.open(prof, os.O_CREAT | os.O_WRONLY, 0o600), "w") as f:
         f.write(req["profile"])
     cmd = ["openvpn", "--config", prof, "--management", sock, "unix", "--management-hold",
-           "--management-query-passwords", "--connect-retry-max", "1", "--suppress-timestamps"]
+           "--management-query-passwords", "--connect-retry-max", str(req.get("retry_max", 1)), "--suppress-timestamps"]
     t0 = time.time()
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     res = {"state": "none", "ip": None, "reason": None, "events": [], "prompts": 0, "ping": None}
@@ -64,7 +64,7 @@ def main():
         buf, deadline, hold_until = "", t0 + req.get("timeout", 20), None
         while True:
             now = time.time()
-            if hold_until and now >= hold_until:
+            if hold_until and (now >= hold_until or req.get("stop_file") and os.path.exists(req["stop_file"])):
                 break
             if not hold_until and now >= deadline:
                 res["state"], res["reason"] = "timeout", res["reason"] or "timeout"

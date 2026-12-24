@@ -128,6 +128,10 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.go("cert-totp", **tok), "ok")
         self.now = 28800
         self.assertEqual(self.go("cert-totp", **tok), "token_expired")
+        self.assertEqual(self.go("cert", session_id="c", session_state="Initial"), "ok")
+        self.now += 10 ** 6  # tryb cert nie ma składników do ponownego podania
+        self.assertEqual(self.go("cert", user="", pw="SESS_ID_AT_x", session_id="c", session_state="AuthenticatedEmptyUser"), "ok")
+        self.now = 28800
         self.w("settings.json", {"schema": 1, "token_lifetime_seconds": 86400})  # wydłużenie działa na wydany token
         self.assertEqual(self.go("cert-totp", **tok), "ok")
         self.w("settings.json", {"schema": 1, "token_lifetime_seconds": 0})

@@ -217,7 +217,8 @@ def c_ip_release(a, o, t):
 
 
 def c_audit(a, o, t):
-    found = audit.check(o.cfg, o.paths, o.reg, o.ca)
+    with o.lock():  # inaczej trwająca operacja wyglądałaby jak przerwana
+        found = audit.check(o.cfg, o.paths, o.reg, o.ca)
     if found:
         raise VpnctlError(f"Znaleziono problemy: {len(found)}.", 6, findings=found)
     return {"findings": []}
@@ -396,7 +397,7 @@ def render(what, d):
     pl = {"cn": "Urządzenie", "login": "Użytkownik", "status": "Stan", "sessions_closed": "Zakończone sesje", "ip_retired": "Adres wycofany z puli",
           "enrolled": "TOTP zarejestrowany", "devices": "Urządzenia z TOTP", "devices_removed": "Usunięte urządzenia", "disabled_devices": "Nadal zablokowane osobno",
           "user_status": "Stan konta", "ip": "Adres", "previous_cn": "Poprzednie urządzenie", "operation": "Operacja", "next": "Następny krok",
-          "removed": "Usunięte", "crl_number": "Numer CRL", "crl_next_update": "CRL ważna do", "revoked": "Odwołane certyfikaty", "created": "Utworzono"}
+          "removed": "Usunięte", "crl_number": "Numer CRL", "crl_last_update": "CRL wydana", "crl_next_update": "CRL ważna do", "revoked": "Odwołane certyfikaty", "created": "Utworzono"}
     val = lambda v: "tak" if v is True else "nie" if v is False else ", ".join(v) or "brak" if isinstance(v, list) else STATUS.get(v, v) if isinstance(v, str) else v
     return "\n".join(f"{pl.get(k, k)}: {val(v)}" for k, v in d.items() if v is not None)
 

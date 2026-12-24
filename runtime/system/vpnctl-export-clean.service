@@ -1,0 +1,7 @@
+[Unit]
+Description=vpnctl: usuwanie wydanych profili po terminie
+ConditionPathExists=/var/lib/vpnctl/vpnctl.db
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpnctl export clean

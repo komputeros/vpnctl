@@ -12,13 +12,15 @@ from . import VpnctlError
 from .config import remove_file
 
 EASYRSA = "/usr/share/easy-rsa"
+# Deskryptor blokady vpnctl dziedziczą procesy CA: osierocone podpisywanie trzyma ją do końca
+HELD = []
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
 
 def run(args, data=None, timeout=30, env=None, cwd="/"):
     try:
         p = subprocess.run([str(a) for a in args], input=data if data is not None else b"", capture_output=True, timeout=timeout,
-                           env=env or ENV, cwd=cwd)
+                           env=env or ENV, cwd=cwd, pass_fds=tuple(HELD))
     except FileNotFoundError:
         raise VpnctlError(f"Brak programu {args[0]}.", 4)
     except subprocess.TimeoutExpired:
@@ -27,6 +29,13 @@ def run(args, data=None, timeout=30, env=None, cwd="/"):
         raise VpnctlError(f"{Path(str(args[0])).name} zakończył się błędem {p.returncode}.", 5,
                           detail=p.stderr.decode(errors="replace").strip()[-300:])
     return p.stdout
+
+
+def alive(pid):
+    try:
+        return b"easyrsa" in Path(f"/proc/{int(pid)}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return False
 
 
 def new_key_and_csr(workdir, cn):
@@ -88,6 +97,10 @@ class EasyRsaCA:
                       "EASYRSA_DIGEST": "sha256", "EASYRSA_CRL_DAYS": "30", "EASYRSA_BATCH": "1", "HOME": str(self.pki.parent)}
 
     def cmd(self, *a, **env):
+        # Easy-RSA 3.2 po nagłym przerwaniu zostawia lock.file z PID i odmawia dalszej pracy
+        lock = self.pki / "lock.file"
+        if lock.exists() and not alive(lock.read_text().strip()):
+            remove_file(lock)
         return run([f"{EASYRSA}/easyrsa", "--batch", *a], env=self._env() | env, cwd=self.pki.parent, timeout=60)
 
     def init(self, name, days=3650):
@@ -150,7 +163,8 @@ def inspect_crl(pem, ca_path):
     p = subprocess.run(["openssl", "crl", "-noout", "-CAfile", str(ca_path)], input=pem, capture_output=True, env=ENV, timeout=10)
     if p.returncode or b"verify OK" not in p.stderr + p.stdout:
         raise VpnctlError("CRL ma nieprawidłowy podpis lub format.", 5)
-    t = run(["openssl", "crl", "-noout", "-text", "-nextupdate"], pem).decode()
+    t = run(["openssl", "crl", "-noout", "-text", "-lastupdate", "-nextupdate"], pem).decode()
     num = re.search(r"CRL Number:\s*\n?\s*(0x[0-9A-Fa-f]+|\d+)", t)
-    return {"number": int(num[1], 0) if num else 0, "next_update": _date(re.search(r"^nextUpdate=(.*)$", t, re.M)[1]),
+    # Easy-RSA nie numeruje CRL, wtedy number to None
+    return {"number": int(num[1], 0) if num else None, "last_update": _date(re.search(r"^lastUpdate=(.*)$", t, re.M)[1]), "next_update": _date(re.search(r"^nextUpdate=(.*)$", t, re.M)[1]),
             "revoked": {norm(s) for s in re.findall(r"Serial Number: ([0-9A-Fa-f]+)", t)}}

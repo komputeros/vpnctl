@@ -23,7 +23,7 @@ ROLES = ("srv", "c1", "c2")
 NET = "10.203.47"
 SERVER_CN = "vpnctl-lab-server"
 PACKAGES = {
-    "srv": ["openvpn", "easy-rsa", "openssl", "python3", "libpam-google-authenticator", "iputils-ping"],
+    "srv": ["openvpn", "easy-rsa", "openssl", "python3", "libpam-google-authenticator", "qrencode", "nftables", "iputils-ping"],
     "client": ["openvpn", "python3", "iputils-ping"],
 }
 

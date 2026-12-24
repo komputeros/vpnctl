@@ -51,8 +51,11 @@ class Operations:
                     if time.monotonic() > end:
                         raise VpnctlError("Trwa inna operacja vpnctl. Spróbuj ponownie.", 3)
                     time.sleep(0.1)
+            pki.HELD.append(fd)
             yield
         finally:
+            if fd in pki.HELD:
+                pki.HELD.remove(fd)
             os.close(fd)
 
     # --- pomocnicze ---------------------------------------------------------
@@ -142,9 +145,10 @@ class Operations:
         try:
             old = pki.inspect_crl(path.read_bytes(), self.paths.certs / "ca.crt")
         except (OSError, VpnctlError):
-            old = {"number": 0, "revoked": set()}  # brak lub uszkodzona: publikacja ją naprawia
+            old = {"number": None, "last_update": "", "revoked": set()}  # brak lub uszkodzona: publikacja ją naprawia
         must = {pki.norm(c["serial"]) for c in self.reg.all("SELECT serial FROM certificates WHERE state IN('revoked','revocation-pending')")}
-        if new["number"] <= old["number"] or not new["revoked"] >= must | old["revoked"] or new["next_update"] <= now():
+        older = new["number"] <= old["number"] if None not in (new["number"], old["number"]) else new["last_update"] < old["last_update"]
+        if older or not new["revoked"] >= must | old["revoked"] or new["next_update"] <= now():
             raise VpnctlError("Nowa CRL jest starsza lub pomija odwołane certyfikaty. Nie publikuję.", 6)
         write_file(path, body, 0o640, "root", "vpn-svc")
         for c in waiting:
@@ -451,7 +455,8 @@ class Operations:
 
     def disconnect(self, cn):
         self.reg.device(cn)
-        n = self.sessions.kill({cn}, False)
+        with self.lock():  # socket zarządzania obsługuje jedno połączenie naraz
+            n = self.sessions.kill({cn}, False)
         self.reg.audit("disconnect", cn, "ok", sessions=n)
         return {"cn": cn, "sessions_closed": n}
 
@@ -485,14 +490,24 @@ class Operations:
             if everything or f.lstat().st_mtime < limit:
                 remove_file(f)
                 removed.append(f.name)
-        with self.lock():  # nikt teraz nie wystawia certyfikatu, więc katalogi robocze są porzucone
-            for w in self.paths.work.glob("*") if self.paths.work.exists() else ():
-                shutil.rmtree(w)
+        with self.lock():
+            self._sweep()
         return {"removed": removed}
+
+    def _sweep(self):
+        """Pliki tymczasowe i robocze po przerwanym procesie. Pod blokadą nikt ich nie używa."""
+        p = self.paths
+        for d in (p.ccd, p.certs, p.private, p.policy, p.policy / "devices", p.policy / "users", p.secrets / "passwords", p.secrets / "totp",
+                  p.export, p.config.parent):
+            for f in d.glob(".vpnctl-*") if d.exists() else ():
+                remove_file(f)
+        for w in p.work.glob("*") if p.work.exists() else ():
+            shutil.rmtree(w)
 
     def recover(self, op_id):
         """Doprowadza przerwaną operację do bezpiecznego stanu. Nigdy nie przywraca dostępu."""
         with self.lock():
+            self._sweep()
             o = self.reg.one("SELECT * FROM operations WHERE id=?", op_id)
             if not o:
                 raise VpnctlError(f"Nie ma operacji {op_id}.", 2)
@@ -549,4 +564,4 @@ class Operations:
 
 def pki_summary(paths):
     c = pki.inspect_crl((paths.certs / "crl.pem").read_bytes(), paths.certs / "ca.crt")
-    return {"crl_number": c["number"], "crl_next_update": c["next_update"], "revoked": len(c["revoked"])}
+    return {"crl_number": c["number"], "crl_last_update": c["last_update"], "crl_next_update": c["next_update"], "revoked": len(c["revoked"])}

@@ -8,13 +8,14 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "runtime")]
 import vpnctl_authd as authd  # noqa: E402
-from vpnctl import VpnctlError, audit, cli, config, credentials, pki, policy, profiles, registry, setup  # noqa: E402
+from vpnctl import VpnctlError, audit, cli, config, credentials, pki, policy, profiles, registry, sessions, setup  # noqa: E402
 from vpnctl.operations import Operations  # noqa: E402
 
 PW = "poprawne-hasło-1"
@@ -28,15 +29,14 @@ class Crash(BaseException):
 
 
 class FakeCA:
-    """Prawdziwe certyfikaty z openssl, bez Easy-RSA."""
+    """Prawdziwe certyfikaty z openssl, bez Easy-RSA. CRL bez numeru, tak jak robi to Easy-RSA."""
 
     def __init__(self, d):
         self.d, self.on, self.n = d, True, 0
         d.mkdir()
         (d / "index.txt").touch()
-        (d / "crlnumber").write_text("01\n")
         (d / "c.cnf").write_text(f"[ca]\ndefault_ca=d\n[d]\ndatabase={d}/index.txt\nnew_certs_dir={d}\ncertificate={d}/ca.crt\nprivate_key={d}/ca.key\n"
-                                 f"crlnumber={d}/crlnumber\ndefault_md=sha256\ndefault_crl_days=30\nrand_serial=yes\nunique_subject=no\npolicy=p\n[p]\ncommonName=supplied\n"
+                                 f"default_md=sha256\ndefault_crl_days=30\nrand_serial=yes\nunique_subject=no\npolicy=p\n[p]\ncommonName=supplied\n"
                                  "[client]\nextendedKeyUsage=clientAuth\n[server]\nextendedKeyUsage=serverAuth\n[req]\ndistinguished_name=dn\n[dn]\n[v3]\nbasicConstraints=critical,CA:TRUE\n")
         pki.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", d / "ca.key", "-out", d / "ca.crt",
                  "-days", "30", "-subj", "/CN=test", "-config", d / "c.cnf", "-extensions", "v3"])
@@ -396,6 +396,64 @@ class Life(Base):
         text = (self.p.export / "robert-laptop.ovpn").read_text()
         for bad in (text + "up /bin/sh\n", text + "<ca>\n</ca>\n", text.replace("remote-cert-tls server\n", ""), text + "auth-user-pass\n"):
             self.fails(5, profiles.validate, bad, "cert")
+
+
+class Kill(unittest.TestCase):
+    """Rozłączanie przez atrapę management: klient wraca od razu po zerwaniu."""
+
+    def run_kill(self, halt):
+        sent, live = [], [{"cn": "a", "cid": "1"}, {"cn": "b", "cid": "2"}, {"cn": "UNDEF", "cid": "3"}]
+
+        class M:
+            def __init__(self, path): pass
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def clients(self): return list(live)
+
+            def cmd(self, text):
+                sent.append(text)
+                cid = text.split()[1]
+                live[:] = [c for c in live if c["cid"] != cid]
+                if len(sent) == 1:
+                    live.append({"cn": "a", "cid": "9"})
+                    next(c for c in live if c["cid"] == "3")["cn"] = "a"  # połączenie sprzed zmiany rozpoznane dopiero teraz
+        with unittest.mock.patch("vpnctl.sessions.Management", M):
+            n = sessions.Sessions("x").kill({"a"}, halt)
+        return n, sent, sorted(c["cid"] for c in live)
+
+    def test_reconnected_session_survives(self):
+        self.assertEqual(self.run_kill(False), (2, ["client-kill 1", "client-kill 3"], ["2", "9"]))
+
+    def test_halt_ends_every_session(self):
+        self.assertEqual(self.run_kill(True), (3, ["client-kill 1 HALT", "client-kill 3 HALT", "client-kill 9 HALT"], ["2"]))
+
+
+class StaleLock(unittest.TestCase):
+    def test_dead_and_live_owner(self):
+        with tempfile.TemporaryDirectory() as t, unittest.mock.patch("vpnctl.pki.run") as run:
+            ca, f = pki.EasyRsaCA(Path(t) / "ca"), Path(t) / "ca/lock.file"
+            f.parent.mkdir()
+            f.write_text("999999999\n")
+            ca.cmd("help")
+            self.assertFalse(f.exists())
+            f.write_text(f"{os.getpid()}\n")
+            with unittest.mock.patch("vpnctl.pki.alive", return_value=True):
+                ca.cmd("help")
+            self.assertTrue(f.exists())  # działający proces: niech Easy-RSA sama odmówi
+            self.assertEqual(run.call_count, 2)
+
+    def test_orphan_keeps_lock(self):
+        with tempfile.TemporaryDirectory() as t:
+            o = Operations(None, config.Paths(Path(t)), None, None, None)
+            with o.lock():
+                p = subprocess.Popen(["sleep", "1"], pass_fds=tuple(pki.HELD))
+            with self.assertRaises(VpnctlError):
+                with o.lock(timeout=0.2):
+                    pass
+            p.wait()
+            with o.lock(timeout=0.2):
+                pass
+            self.assertEqual(pki.HELD, [])
 
 
 class Interrupted(Base):
