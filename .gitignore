@@ -1,0 +1,18 @@
+# Dane robocze i sekrety. Generowane poza repozytorium, tu tylko druga linia obrony.
+*.ovpn
+*.key
+*.pem
+*.crt
+*.csr
+*.db
+*.db-wal
+*.db-shm
+*.qr.*
+/pki/
+/secrets/
+/backup/
+/lab/state/
+/dist/
+/results/
+__pycache__/
+*.pyc

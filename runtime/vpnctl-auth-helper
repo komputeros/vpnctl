@@ -1,0 +1,62 @@
+#!/usr/bin/python3 -I
+"""auth-user-pass-verify via-file dla OpenVPN. Działa jako vpn-svc i sam o niczym nie decyduje.
+
+Przekazuje dane do vpnctl-authd przez gniazdo Unix i odracza odpowiedź (kod 2), więc
+weryfikacja hasła nie zatrzymuje innych sesji. Każdy błąd oznacza odmowę. Brak zapisu
+do auth_control_file też jest odmową, bo OpenVPN nie wpuszcza sesji oczekującej.
+"""
+import json
+import os
+import socket
+import sys
+
+SOCKET = "/run/vpnctl-auth/authd.sock"
+TIMEOUT = 10
+ENV = ("common_name", "tls_digest_sha256_0", "tls_serial_hex_0", "session_id", "session_state")
+
+
+def ask(req):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(TIMEOUT)
+    s.connect(SOCKET)
+    s.sendall(json.dumps(req).encode())
+    s.shutdown(socket.SHUT_WR)
+    out = b""
+    while len(out) < 4096:
+        part = s.recv(4096)
+        if not part:
+            break
+        out += part
+    return json.loads(out) == {"allow": True}
+
+
+def main():
+    control = os.environ["auth_control_file"]
+    with open(sys.argv[1], "rb") as f:
+        raw = f.read(4097)
+    req = {k: os.environ.get(k) for k in ENV}
+    lines = raw.decode("utf-8").split("\n")
+    # OpenVPN zapisuje dokładnie "login\nhasło\n"
+    if len(raw) > 4096 or len(lines) != 3 or lines[2] != "":
+        return 1
+    req["username"], req["password"] = lines[0], lines[1]
+    if os.fork():
+        return 2
+    allow = False
+    try:
+        os.setsid()
+        allow = ask(req) is True
+    except BaseException:
+        allow = False
+    try:
+        with open(control, "w") as f:
+            f.write("1" if allow else "0")
+    finally:
+        os._exit(0)
+
+
+try:
+    code = main()
+except BaseException:
+    code = 1
+sys.exit(code)
