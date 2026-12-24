@@ -105,7 +105,7 @@ class Base(unittest.TestCase):
         # init pomija istniejącą CA, a klucze serwera wystawia przez adapter
         self.reg = self.open()
         self.o = Operations(self.cfg, self.p, self.reg, self.ca, self.s, self.step)
-        self.auth = authd.Authenticator(self.p.policy, self.p.ccd, self.p.secrets, pam=lambda s, u, c: c == "123456", clock=lambda: 0)
+        self.auth = authd.Authenticator(self.p.policy, self.p.ccd, self.p.secrets, self.p.certs / "crl.pem", pam=lambda s, u, c: c == "123456", clock=lambda: 0)
 
     def open(self):
         r = registry.Registry(self.p.db, "tester")

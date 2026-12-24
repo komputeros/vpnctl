@@ -18,7 +18,7 @@ ap.add_argument("--id")
 ap.add_argument("--tokens", action="store_true", help="z auth-gen-token external-auth")
 ap.add_argument("--part", choices=["all", "tests", "measure"], default="all", help="measure uruchamiaj na nieobciążonym hoście")
 args = ap.parse_args()
-lab = Lab.pick(args.id)
+lab = Lab.pick(args.id).exclusive()
 DEVICES = {
     "monitoring-probe": ("monitoring", "cert"), "adam-laptop": ("adam", "cert-pass"),
     "robert-telefon": ("robert", "cert-totp"), "robert-laptop": ("robert", "cert-pass-totp"),

@@ -25,6 +25,7 @@ from pathlib import Path
 POLICY = Path("/etc/openvpn/vpnctl-policy")
 CCD = Path("/etc/openvpn/ccd")
 SECRETS = Path("/var/lib/vpn-auth")
+CRL = Path("/etc/openvpn/certificates/crl.pem")
 PAM_SERVICE = "vpnctl-totp"
 MODES = {"cert": (False, False), "cert-pass": (True, False), "cert-totp": (False, True), "cert-pass-totp": (True, True)}
 NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
@@ -140,8 +141,9 @@ class Limiter:
 
 
 class Authenticator:
-    def __init__(self, policy=POLICY, ccd=CCD, secrets=SECRETS, pam=pam_check, clock=lambda: time.clock_gettime(time.CLOCK_BOOTTIME)):
+    def __init__(self, policy=POLICY, ccd=CCD, secrets=SECRETS, crl=CRL, pam=pam_check, clock=lambda: time.clock_gettime(time.CLOCK_BOOTTIME)):
         self.policy, self.ccd, self.secrets, self.pam = Path(policy), Path(ccd), Path(secrets), pam
+        self.crl = Path(crl)
         self.clock = clock  # liczy też czas uśpienia, więc token nie „zatrzymuje się” razem z serwerem
         self.limiter, self.locks, self.guard = Limiter(clock), {}, threading.Lock()
         self.tokens = {}  # session_id -> (odcisk decyzji, czas zalogowania); tylko z auth-gen-token external-auth
@@ -163,6 +165,13 @@ class Authenticator:
 
     def identify(self, req):
         """Urządzenie i właściciel wyłącznie na podstawie certyfikatu."""
+        # Gdy pliku brakuje, OpenVPN dalej używa starej listy z pamięci. Podpis i termin sprawdza OpenVPN.
+        try:
+            crl = self.crl.read_bytes().strip()
+        except OSError:
+            raise Deny("crl_unavailable")
+        if not crl.startswith(b"-----BEGIN X509 CRL-----") or not crl.endswith(b"-----END X509 CRL-----"):
+            raise Deny("crl_unavailable")
         cn = req.get("common_name")
         if not isinstance(cn, str) or not NAME.fullmatch(cn):
             raise Deny("identity_missing")

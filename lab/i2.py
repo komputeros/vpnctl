@@ -10,14 +10,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import server
+from authlab import AUTHD
 from i2lab import I2Lab, User
 from vpnlab import Lab, LabError
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--id")
-ap.add_argument("--part", choices=["main", "token"], default="main", help="token: czas życia tokenu i A10, około 9 minut")
+ap.add_argument("--part", choices=["main", "ca", "crl", "token"], default="main", help="ca: tylko grupy zależne od CA; token: czas życia tokenu i A10, około 9 minut")
 args = ap.parse_args()
-lab, t_start = Lab.pick(args.id), time.time()
+lab, t_start = Lab.pick(args.id).exclusive(), time.time()
 il = I2Lab(lab)
 rec, users = il.record, {}
 MODES = ("cert", "cert-pass", "cert-totp", "cert-pass-totp")
@@ -61,7 +62,7 @@ def g_path():
     back = server.sessions(lab).get(cn)
     rec("CLI", n == 1 and back == ip, "disconnect: sesja przerwana, klient wraca z tym samym adresem", f"zakończone={n} powrót={back}")
     n = il.v("device", "disable", cn, "--yes")["sessions_closed"]
-    rec("CLI", n == 1 and cn not in server.sessions(lab) | {} and il.gone(cn), "device disable kończy sesję", f"zakończone={n}")
+    rec("CLI", n == 1 and il.gone(cn, timeout=3), "device disable kończy sesję", f"zakończone={n}")
     h.stop()
     il.denied("CLI", "po device disable", cn, prof, {}, "device_disabled")
     il.v("device", "enable", cn)
@@ -366,6 +367,35 @@ print(*[r[0] for r in sqlite3.connect('file:/var/lib/vpnctl/vpnctl.db?mode=ro', 
     rec("N02", a["ip"] == "10.203.47.240", "pełna pula i adres wyłączony: odmowa", b["error"])
 
 
+def crl_faults():
+    """A08: uszkodzona CRL podczas pracy serwera."""
+    u = user("nina")
+    cn, prof, ip = add(u, "a", "cert")
+    gone, gprof, _ = add(u, "b", "cert")
+    il.v("device", "remove", gone, "--yes")
+    p, w = "/etc/openvpn/certificates/crl.pem", "/run/crltest"
+    expired = f"""set -e; rm -rf {w}; mkdir {w}; cp /var/lib/vpnctl/ca/index.txt /var/lib/vpnctl/ca/index.txt.attr {w}
+printf '[ca]\ndefault_ca=d\n[d]\ndatabase={w}/index.txt\ncertificate=/var/lib/vpnctl/ca/ca.crt\nprivate_key=/var/lib/vpnctl/ca/private/ca.key\ndefault_md=sha256\n' > {w}/c
+openssl ca -config {w}/c -gencrl -crl_lastupdate 20260101000000Z -crl_nextupdate 20260102000000Z -out {w}/crl 2>/dev/null
+cat {w}/crl > {p}; rm -rf {w}"""
+    for what, cmd, code, proof in (("usunięta", f"rm {p}", "crl_invalid", "crl_unavailable"),
+                                   ("nieczytelna", f"chown root:root {p}; chmod 000 {p}", None, "crl_unavailable|certificate CRL"),
+                                   ("uszkodzona", f"echo zepsute > {p}", "crl_invalid", "crl_unavailable|certificate CRL"),
+                                   ("pusta", f": > {p}", "crl_invalid", "crl_unavailable|certificate CRL"),
+                                   ("wygasła", expired, "crl_expired", "CRL has expired")):
+        lab.sh("srv", cmd)
+        r, d, j = il.connect("c1", cn, prof, {}, timeout=6)
+        m = re.search(proof, " ".join(d) + j)
+        f = [c for c, _ in il.findings(code=None)] if il.v("audit", code=None) != {"findings": []} else []
+        rec("A08", r["ip"] is None and "ok" not in d and bool(m) and (code or "permissions") in f, f"CRL {what}: nowa sesja odrzucona, audit zgłasza", f"{r['state']} | {m and m[0]} | {f}")
+        il.v("crl", "update")
+        ok = il.v("audit", code=None) == {"findings": []}
+        il.allowed("A08", f"CRL {what}: po crl update działa" + ("" if ok else " (audit NIE jest czysty)"), cn, prof, {}, ip)
+        if not ok:
+            rec("A08", False, "audit po naprawie", "")
+    il.denied("A08", "odwołany certyfikat nadal odrzucany po naprawach", gone, gprof, {}, "revoked")
+
+
 def restart_and_rights():
     u = user("marta")
     cn, prof, ip = add(u, "a", "cert-pass")
@@ -421,8 +451,9 @@ def main_part():
     w = user("swiadek")
     cn, prof, ip = add(w, "a", "cert")
     witness = il.hold("c2", cn, prof, {}, seconds=400)
-    il.run([g_mfa, g_policy, g_path, g_passwd, g_account, g_source_ip, g_ip, g_menu, g_ccd, g_dup, g_input])
+    il.run([g_policy, g_path, g_ip] if args.part == "ca" else [g_mfa, g_policy, g_path, g_passwd, g_account, g_source_ip, g_ip, g_menu, g_ccd, g_dup, g_input])
     il.run([serial_failures])
+    il.run([crl_faults])
     r = witness.stop()
     hp = r["hold_ping"]
     rec("M02", r["state"] == "connected" and hp["max_przerwa_s"] < 1, "świadek: jedna sesja działa bez przerwy przez wszystkie operacje", hp)
@@ -434,7 +465,7 @@ def main_part():
 
 def token_part():
     """Skrócenie i wydłużenie ważności tokenu na żywych sesjach oraz A10. reneg-sec 60 tylko w teście."""
-    il.deploy("reneg-sec 60 60\nhand-window 20\ntran-window 20\n")
+    il.deploy("reneg-sec 60 60\nhand-window 20\n")
     a, b, c, d = user("ola"), user("piotr"), user("rafal"), user("sonia")
     A, B = add(a, "a", "cert-pass"), add(b, "b", "cert-totp")
     C, D = add(c, "c", "cert"), add(d, "d", "cert-pass-totp")
@@ -463,8 +494,8 @@ def token_part():
         if len(hd.reasons()) > 1 and server.sessions(lab).get(D[0]):
             break
         time.sleep(1)
-    dd = hd.reasons()
-    rec("A10", server.sessions(lab).get(D[0]) == D[2] and set(dd) == {"ok"}, "75 s bez transportu: klient wraca tokenem, ten sam IP, bez pytania o kod", f"decyzje={dd}")
+    dd = re.findall(rf"reason=(\S+) cn={D[0]} .*session=(\S+)", server.journal(lab, hd.cur, AUTHD))
+    rec("A10", server.sessions(lab).get(D[0]) == D[2] and dd[0] == ("ok", "Initial") and len(dd) >= 3 and set(dd[1:]) == {("ok", "Authenticated")}, "75 s bez transportu: klient wraca tokenem, ten sam IP, bez pytania o kod", f"decyzje={dd}")
     # B zalogował się pod limitem 5m. Przed jego końcem wydłużamy.
     exp = ha.wait_reason("token_expired", 240)
     age = time.time() - t0
@@ -481,6 +512,7 @@ def token_part():
     rec("TTL", set(rb) == {"ok"} and len(rb) >= 6, "wydłużenie 5m → 1h działa na wydany wcześniej token (wiek > 6 min)", f"wiek={time.time() - tb:.0f} s decyzje={len(rb)}×ok")
     rc = hc.reasons()
     rec("TTL", pid == lab.out("srv", "systemctl show -p MainPID --value openvpn-server@vpnctl"), "OpenVPN nie był restartowany")
+    hp = hc.stop()
     lab.sh("srv", "systemctl restart openvpn-server@vpnctl")
     for h, X, what in ((hb, B, "cert-totp"), (ha, A, "cert-pass")):
         for _ in range(60):
@@ -489,13 +521,15 @@ def token_part():
             time.sleep(1)
         ds = h.reasons()
         rec("A10", server.sessions(lab).get(X[0]) == X[2] and "token_invalid" in ds, f"restart OpenVPN, {what}: stary token odrzucony, wymagane pełne dane", ds[-3:])
-    out = [h.stop() for h in (ha, hb, hc, hd)]
+    out = [h.stop() for h in (ha, hb)] + [hp, hd.stop()]
     rec("TTL", set(rc) == {"ok"} and out[2]["prompts"] == 0, "tryb cert: brak przerwy z powodu limitu", f"decyzje={len(rc)}×ok")
+    gap = hp["hold_ping"]
+    rec("TTL", len(rc) >= 5 and gap["max_przerwa_s"] < 1, "renegocjacje z tokenem nie przerywają ruchu", gap)
     print("  pytania o dane:", dict(zip("ABCD", (x["prompts"] for x in out))), "zdarzenia A:", [e for e in out[0]["events"] if "klucze" not in e[1]][:12])
 
 
 try:
-    main_part() if args.part == "main" else token_part()
+    {"token": token_part, "crl": lambda: (il.deploy(), crl_faults())}.get(args.part, main_part)()
     (lab.dir / f"i2-{args.part}.json").write_text(json.dumps(il.results, ensure_ascii=False, indent=1))
     n = {s: sum(r["status"] == s for r in il.results) for s in ("PASS", "FAIL", "BLOCKED")}
     print(f"\n{n}, błędy narzędzia: {len(il.errors)}, czas {time.time() - t_start:.0f} s")

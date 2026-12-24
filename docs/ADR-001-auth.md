@@ -23,6 +23,10 @@ klient → OpenVPN (vpn-svc): CA, daty, EKU, CRL, tls-crypt-v2
 
 W teście z `auth-user-pass-optional` wtyczka odrzuciła klienta `cert` bez danych. Nie rozróżnia też czterech trybów. Obejście przez wspólne hasło lub `nullok` osłabiałoby kontrolę.
 
+## Brak lub uszkodzenie CRL
+
+Uszkodzoną, pustą, nieczytelną i wygasłą listę odrzuca sam OpenVPN: nowe połączenia nie przechodzą weryfikacji certyfikatu. Gdy pliku **brakuje**, OpenVPN tylko ostrzega i dalej używa listy z pamięci. Dlatego `vpnctl-authd` przed każdą decyzją sprawdza, czy plik istnieje i ma format CRL. `vpnctl audit` zgłasza każdy z tych stanów, a `vpnctl crl update` odtwarza listę.
+
 ## Hasła i TOTP
 
 - Hasła: `hashlib.scrypt` ze standardowej biblioteki Pythona, N=2^15, r=8, p=3, sól 16 B, około 32 MiB na obliczenie. Naraz liczone są najwyżej dwa skróty. Nie potrzeba libpam-pwdfile ani argon2, więc zestaw zależności jest taki sam na Ubuntu i Debianie.

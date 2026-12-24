@@ -19,6 +19,9 @@ def scrv1(p, o):
     return f"SCRV1:{b(p)}:{b(o)}"
 
 
+CRL = "-----BEGIN X509 CRL-----\nx\n-----END X509 CRL-----\n"
+
+
 class Decide(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
@@ -31,9 +34,10 @@ class Decide(unittest.TestCase):
         (self.d / "totp/u1").write_text("x")
         os.chmod(self.d / "totp/u1", 0o600)
         self.w("settings.json", {"schema": 1, "token_lifetime_seconds": 28800})
+        (self.d / "crl.pem").write_text(CRL)
         for m in a.MODES:
             self.dev(m)
-        self.auth = a.Authenticator(self.d, self.d / "ccd", self.d, pam=lambda s, u, c: self.pam_ok and c == OTP, clock=lambda: self.now)
+        self.auth = a.Authenticator(self.d, self.d / "ccd", self.d, self.d / "crl.pem", pam=lambda s, u, c: self.pam_ok and c == OTP, clock=lambda: self.now)
 
     def w(self, p, v):
         (self.d / p).write_text(json.dumps(v))
@@ -52,6 +56,13 @@ class Decide(unittest.TestCase):
             return "ok"
         except a.Deny as e:
             return e.args[0]
+
+    def test_crl_file_required(self):
+        for body in ("", "zepsute", CRL[:30], None):
+            (self.d / "crl.pem").unlink(missing_ok=True) if body is None else (self.d / "crl.pem").write_text(body)
+            self.assertEqual(self.go("cert"), "crl_unavailable")
+        (self.d / "crl.pem").write_text(CRL)
+        self.assertEqual(self.go("cert"), "ok")
 
     def test_matrix(self):
         inputs = [("", ""), ("robert", PW), ("robert", OTP), ("robert", scrv1(PW, OTP))]

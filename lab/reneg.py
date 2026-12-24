@@ -16,7 +16,7 @@ from vpnlab import Lab, LabError
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--id")
-lab = Lab.pick(ap.parse_args().id)
+lab = Lab.pick(ap.parse_args().id).exclusive()
 DEV = {"rena-cert": ("rena", "cert"), "rena-pass": ("rena2", "cert-pass"), "rena-totp": ("rena3", "cert-totp"),
        "sewer-nocache": ("sewer", "cert-totp"), "tola-both": ("tola", "cert-pass-totp"), "tola-totp": ("tola", "cert-totp"),
        "ucja-cert": ("ucja", "cert")}

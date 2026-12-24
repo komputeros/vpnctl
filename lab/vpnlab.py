@@ -5,6 +5,7 @@ w $XDG_STATE_HOME/vpnctl-lab/<id>/ (0700). Zmieniane są wyłącznie kontenery,
 których nazwa i oznaczenie właściciela zgadzają się z zapisanym stanem.
 """
 import concurrent.futures
+import fcntl
 import io
 import json
 import os
@@ -78,6 +79,15 @@ class Lab:
                 "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         (d / "lab.json").write_text(json.dumps(meta, indent=1))
         return cls(lab_id)
+
+    def exclusive(self):
+        """Drugi przebieg na tym samym labie fałszowałby wyniki obu."""
+        self.lock = open(self.dir / "lock", "w")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise LabError(f"na labie {self.id} trwa inny test")
+        return self
 
     def name(self, role):
         if role not in ROLES:

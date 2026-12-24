@@ -1,6 +1,6 @@
 # Stan prac
 
-Data: 24.12.2026. Ostatni zaliczony etap: **L2**. Następny: I1 (rejestr, walidacja, adresacja). To prototyp laboratoryjny, nie wersja do wdrożenia.
+Data: 24.12.2026. @@ETAP@@ To prototyp laboratoryjny, nie wersja do wdrożenia.
 
 ## Środowisko
 
@@ -14,7 +14,8 @@ Host: Linux Mint 22.3, jądro 6.8.0-163, LXD 6.10.3 (snap), bez sudo. Każdy lab
 | easy-rsa | 3.1.7 | 3.2.5 | 3.2.2 |
 | libpam-google-authenticator | 20191231 | 20250213 | 20191231 |
 
-## Wyniki
+@@I2@@
+## Wyniki L0–L2
 
 Końcowe przebiegi z 24.12.2026 na jednej wersji kodu autoryzacji, wyniki jednakowe na wszystkich trzech systemach:
 
@@ -27,7 +28,7 @@ Końcowe przebiegi z 24.12.2026 na jednej wersji kodu autoryzacji, wyniki jednak
 | Kontrole pozytywne | 12 z 12 | 0 | 0 | Z tokenami i bez nich |
 | M01: wpływ 4 logowań na inną sesję | 1 z 1 | 0 | 0 | Największa przerwa 0,23–0,42 s |
 | Renegocjacja z TOTP | zmierzona | – | – | Tylko Ubuntu 24.04, wyniki w ADR-001 |
-| Testy jednostkowe | 11 z 11 | 0 | 0 | Na hoście |
+| Testy jednostkowe (L2) | 11 z 11 | 0 | 0 | Na hoście |
 
 Wcześniejsze niepowodzenia, już naprawione:
 
@@ -41,8 +42,6 @@ Wszystkie testy używają prawdziwego klienta OpenVPN w kontenerze. Przy odmowie
 - Pusty login zatrzymuje sam klient. Odmowę serwera sprawdza test jednostkowy.
 - S05 sprawdzono częściowo: journal serwera, plik statusu i katalog tymczasowy. Pełny S05 obejmuje też JSON, kopie i archiwa z dalszych etapów.
 
-Pozostałe testy z rozdziału 11: **NOT RUN**, w tym A08–A10, N01–N07, P01–P04, S01–S04, S06–S08, OpenVPN Connect i końcowy test klienta na hoście.
-
 ## Uruchamianie
 
 ```bash
@@ -52,15 +51,19 @@ make lab-status
 make lab-smoke ID=<id>              # L1
 make lab-auth ID=<id> TOKENS=1      # L2; bez TOKENS wariant bez tokenów
 make lab-reneg ID=<id>              # pomiar renegocjacji
+make lab-i2 ID=<id>                 # I1 i I2: vpnctl z prawdziwym klientem, około 5 min
+make lab-token ID=<id>              # ważność tokenu i A10, około 9 min
 make lab-stop ID=<id>
 make lab-destroy ID=<id>            # tylko własne kontenery, po sprawdzeniu oznaczenia
 ```
 
 Klucze testowe i stan labów leżą poza repozytorium, w `~/.local/state/vpnctl-lab/`. Pomiar M01 (`PART=measure`) uruchamiaj na nieobciążonym hoście.
 
-## Decyzje do podjęcia przed I2
+## Decyzje do podjęcia przed I3
 
-1. Tokeny sesji i czas ich ważności, wstępnie 8 godzin ([ADR-001](ADR-001-auth.md)).
-2. Miejsce CA i sposób odświeżania CRL.
-3. Ważność starego profilu po wymianie klucza.
-4. Sposób rejestracji TOTP u pracowników zdalnych.
+1. Miejsce klucza CA. Na razie Easy-RSA działa na serwerze VPN jako adapter testowy (`vpnctl init --local-ca`). To nie jest wybór produkcyjny.
+2. Sposób odświeżania CRL. Testowa CRL jest ważna 30 dni, a po jej wygaśnięciu serwer odrzuci wszystkie nowe połączenia.
+3. Ważność starego profilu po wymianie klucza. Teraz stary przestaje działać od razu.
+4. Sposób rejestracji TOTP u pracowników zdalnych. Teraz kod QR widać tylko na terminalu administratora.
+
+Decyzja o tokenach zapadła: 8 godzin z możliwością zmiany ([ADR-001](ADR-001-auth.md)).

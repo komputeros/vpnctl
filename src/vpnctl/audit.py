@@ -1,4 +1,5 @@
 """Kontrola zgodności rejestru, plików, CA i CRL. Tylko odczyt."""
+import grp
 import json
 import os
 import stat
@@ -102,6 +103,12 @@ def check(cfg, paths, reg, ca):
             if not pem and idx[s] == "V":
                 add("ca_unknown", s, "Ważny certyfikat z CA, którego nie ma w rejestrze.")
 
+    try:
+        st = os.stat(paths.certs / "crl.pem")
+        if os.geteuid() == 0 and (st.st_gid != grp.getgrnam("vpn-svc").gr_gid or not st.st_mode & stat.S_IRGRP):
+            add("permissions", "crl.pem", "Serwer VPN nie może odczytać CRL. vpnctl crl update")
+    except (OSError, KeyError):
+        pass
     for p, mode in ((paths.state, 0o700), (paths.db, 0o600), (paths.private, 0o700), (paths.secrets / "totp", 0o700), (paths.export, 0o700)):
         if p.exists() and stat.S_IMODE(os.lstat(p).st_mode) & ~mode:
             add("permissions", str(p), f"Zbyt szerokie prawa, oczekiwane {mode:o}.")
