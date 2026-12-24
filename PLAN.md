@@ -1,19 +1,22 @@
 # vpnctl — plan implementacji i testów OpenVPN Community
 
-**Dokument roboczy dla agenta implementującego • wersja 1.0 • 24.12.2026**
+**Dokument roboczy dla agenta implementującego • wersja 1.1 • 24.12.2026**
+
+Zmiany w 1.1 (decyzje użytkownika z 24.12.2026): wsparcie aktualnych wydań Ubuntu i Debiana, laboratorium LXD z osobnymi kontenerami serwera i klientów, jeden końcowy test klienta na hoście, doprecyzowany zakres odbioru L2.
 
 Docelowy plik na hoście to `/home/havoc/src/openvpn-scripts/PLAN.md`. Wszystkie ścieżki względne w tym dokumencie odnoszą się do katalogu projektu. Dokument opisuje zadania do wykonania. Nie stanowi potwierdzenia konfiguracji hosta ani wyników testów.
 
 ## 1. Cel i granice zmian
 
-Zbuduj przenośne narzędzie administratora Ubuntu do zarządzania klientami OpenVPN Community Edition. Administrator uruchamia `vpnctl` na serwerze po przeniesieniu tam wersji instalacyjnej. Do normalnego działania serwera nie może być potrzebny host programisty, jego katalog domowy, menedżer LXC ani repozytorium. Klient korzysta ze standardowej aplikacji OpenVPN i jednego pliku .ovpn. Nie instaluj agentów na urządzeniach użytkowników.
+Zbuduj przenośne narzędzie administratora systemów Ubuntu i Debian do zarządzania klientami OpenVPN Community Edition. Administrator uruchamia `vpnctl` na serwerze po przeniesieniu tam wersji instalacyjnej. Do normalnego działania serwera nie może być potrzebny host programisty, jego katalog domowy, menedżer LXC ani repozytorium. Klient korzysta ze standardowej aplikacji OpenVPN i jednego pliku .ovpn. Nie instaluj agentów na urządzeniach użytkowników.
 
 | Miejsce | Rola | Co wolno zmieniać w fazie laboratoryjnej |
 |---|---|---|
-| Host Linux użytkownika | Kod źródłowy, Git, sterowanie labem, rzeczywisty klient OpenVPN | Projekt, własne tymczasowe zasoby testowe, sesja klienta. Zachowaj istniejący routing, DNS, WireGuard i firewall. |
-| Jeden nowy, nieuprzywilejowany kontener LXC z Ubuntu | Serwer OpenVPN, zainstalowany vpnctl, PAM, CCD, testowe dane | Pakiety, konfiguracja i usługi wewnątrz tego kontenera. |
+| Host Linux użytkownika | Kod źródłowy, Git, sterowanie labem, testowa CA poza repozytorium. Klient OpenVPN tylko w jednym teście końcowym | Projekt, własne tymczasowe zasoby testowe. Zachowaj istniejący routing, DNS, WireGuard i firewall. |
+| Nowy, nieuprzywilejowany kontener LXD serwera (Ubuntu lub Debian) | Serwer OpenVPN, zainstalowany vpnctl, PAM, CCD, testowe dane | Pakiety, konfiguracja i usługi wewnątrz tego kontenera. |
+| Osobne, nieuprzywilejowane kontenery LXD klientów, co najmniej dwa | Rzeczywisty klient OpenVPN z pakietu dystrybucji | Pakiety, testowe profile i sesje wewnątrz tych kontenerów. |
 | Klient Windows, Android, iOS | Późniejsze testy zgodności OpenVPN Connect | Tylko profile testowe. Wynik Linuksa nie potwierdza zgodności aplikacji mobilnych. |
-| Docelowy serwer Ubuntu z działającym WireGuard i NAT | Późniejsze osobne wdrożenie wydania | W bieżącej fazie bez zmian. Nie kopiuj tam danych labu. |
+| Docelowy serwer Ubuntu lub Debian z działającym WireGuard i NAT | Późniejsze osobne wdrożenie wydania | W bieżącej fazie bez zmian. Nie kopiuj tam danych labu. |
 
 ### Wymagania użytkownika
 
@@ -25,9 +28,13 @@ Zbuduj przenośne narzędzie administratora Ubuntu do zarządzania klientami Ope
 - Reguł dostępu do firmowego LAN i NAT administrator pilnuje oddzielnie. Instalator nie może ich dodawać, zmieniać ani usuwać. Stałe IP mają być użyteczne przy filtrowaniu w FORWARD przed SNAT.
 - Priorytetem jest bezpieczeństwo. Brak danych, awaria autoryzacji lub niespójny stan nie może skutkować dopuszczeniem klienta w słabszym trybie.
 
+### Wspierane systemy
+
+Serwer: aktualne wydania Ubuntu LTS i aktualny stabilny Debian. W dniu tej zmiany są to Ubuntu 24.04 i 26.04 oraz Debian 13. Podstawowa iteracja przebiega na Ubuntu 24.04, a każdy etap przed uznaniem za przenośny powtórz na pozostałych. Różnice wersji OpenVPN, PAM, Pythona, systemd i AppArmor wykrywaj podczas działania i zapisuj w docs/STATUS.md. Nie zakładaj ich na podstawie nazwy dystrybucji.
+
 ### Propozycje wymagające potwierdzenia testami
 
-Preferuj jeden port UDP, jedną instancję i wspólną podsieć. Pierwszą decyzję o architekturze podejmij po rzeczywistym teście czterech polityk. Proponowane wartości laboratoryjne to Ubuntu 24.04 LTS, UDP 1194, IPv4 10.203.47.0/24, serwer .1, przydziały .10–.250, certyfikat na 365 dni, eksport przez 30 minut. Zweryfikuj kolizje i dostępność pakietów przed użyciem. Nie przenoś tych wartości automatycznie do produkcji. Nie zakładaj nazwy interfejsu LAN ani wersji środowiska użytkownika.
+Preferuj jeden port UDP, jedną instancję i wspólną podsieć. Pierwszą decyzję o architekturze podejmij po rzeczywistym teście czterech polityk. Proponowane wartości laboratoryjne to Ubuntu 24.04 LTS jako system podstawowej iteracji, UDP 1194, IPv4 10.203.47.0/24, serwer .1, przydziały .10–.250, certyfikat na 365 dni, eksport przez 30 minut. Zweryfikuj kolizje i dostępność pakietów przed użyciem. Nie przenoś tych wartości automatycznie do produkcji. Nie zakładaj nazwy interfejsu LAN ani wersji środowiska użytkownika.
 
 ## 2. Instrukcja rozpoczęcia dla agenta
 
@@ -67,6 +74,8 @@ Jeśli katalog nie jest repozytorium, odnotuj to. Sprawdź również aktywne po�
 
 ### 3.2. Wybierz właściwy menedżer
 
+Na hoście użytkownika wybrano LXD (sprawdzone 24.12.2026, działa bez sudo). Tabela służy innym hostom.
+
 | Wykryte narzędzia | Odczyt konfiguracji | Sposób pracy |
 |---|---|---|
 | Incus | `incus remote list`, `incus list`, `incus network list`, `incus profile show default` | `incus launch`, `incus exec`, `incus file push/pull` |
@@ -78,15 +87,15 @@ Upewnij się, że wybrany kontekst jest lokalny. Nie inicjalizuj automatycznie L
 
 ### 3.3. Zasoby testowe
 
-- Unikalna nazwa `vpnctl-lab-<id>`. Sprawdź, czy nie istnieje. Zachowaj identyfikator i powiązanie z tym uruchomieniem poza Git. Ponowne wykorzystanie wymaga zgodności identyfikatora i oznaczenia właściciela.
-- Użyj dostępnego zaufanego obrazu Ubuntu zgodnego z wersją docelową. Preferuj istniejący prywatny most osiągalny z hosta. Nie podłączaj serwera do publicznego interfejsu i nie twórz przekierowań WAN. Ogranicz ruch testowy do hosta i kontenera. Sprawdź również IPv6.
-- Proponowane zasoby początkowe to 1–2 vCPU i 1 GiB RAM. Unikaj pełnych ponownych instalacji przy każdej iteracji. Jeśli backend obsługuje migawki, wykonaj migawkę po instalacji pakietów, przed utworzeniem jakichkolwiek sekretów.
-- Kontener musi móc otworzyć /dev/net/tun i utworzyć interfejs we własnej przestrzeni sieciowej. Jeśli TUN nie działa, ustal czy problemem jest urządzenie, cgroup, AppArmor, mapowanie UID lub uprawnienia. Udostępnij wyłącznie wymagane urządzenie konkretnej instancji. Nie ustawiaj privileged, nesting, unconfined ani globalnego dostępu do urządzeń. Nie zmieniaj czasu wspólnego jądra.
-- Nie montuj katalogu domowego, repozytorium, socketu menedżera ani kluczy SSH hosta w LXC. Do kopiowania użyj mechanizmu menedżera. Sprawdź, że adres transportowy LXC jest osiągalny przed zestawieniem VPN i pozostaje osiągalny po połączeniu.
+- Unikalny identyfikator labu i nazwy `vpnctl-lab-<id>-srv`, `vpnctl-lab-<id>-c1`, `vpnctl-lab-<id>-c2`. Każdy kontener ma oznaczenie właściciela. Sprawdź, czy nazwy nie istnieją. Zachowaj identyfikator i powiązanie z tym uruchomieniem poza Git. Ponowne wykorzystanie wymaga zgodności identyfikatora i oznaczenia właściciela.
+- Użyj dostępnego zaufanego obrazu Ubuntu lub Debiana zgodnego z wersją docelową. Preferuj istniejący prywatny most osiągalny z hosta. Nie podłączaj serwera do publicznego interfejsu i nie twórz przekierowań WAN. Ogranicz ruch testowy do kontenerów labu. Sprawdź również IPv6.
+- Proponowane zasoby początkowe to 1–2 vCPU i 1 GiB RAM na kontener. Unikaj pełnych ponownych instalacji przy każdej iteracji. Jeśli backend obsługuje migawki, wykonaj migawkę po instalacji pakietów, przed utworzeniem jakichkolwiek sekretów.
+- Każdy kontener, serwera i klienta, musi móc otworzyć /dev/net/tun i utworzyć interfejs we własnej przestrzeni sieciowej. Jeśli TUN nie działa, ustal czy problemem jest urządzenie, cgroup, AppArmor, mapowanie UID lub uprawnienia. Udostępnij wyłącznie wymagane urządzenie konkretnej instancji. Nie ustawiaj privileged, nesting, unconfined ani globalnego dostępu do urządzeń. Nie zmieniaj czasu wspólnego jądra.
+- Nie montuj katalogu domowego, repozytorium, socketu menedżera ani kluczy SSH hosta w LXC. Do kopiowania użyj mechanizmu menedżera. Sprawdź, że adres transportowy serwera jest osiągalny z kontenerów klientów przed zestawieniem VPN i pozostaje osiągalny po połączeniu.
 
 ### 3.4. LXC — przygotowanie i kontrola
 
-Po potwierdzeniu tożsamości kontenera wykonaj w nim poniższe kontrole. W przypadku innej wersji Ubuntu dostosuj pakiety, zapisując decyzję.
+Po potwierdzeniu tożsamości kontenerów wykonaj w kontenerze serwera poniższe kontrole. W kontenerach klientów sprawdź TUN i wersję OpenVPN. W przypadku innej wersji Ubuntu lub Debiana dostosuj pakiety, zapisując decyzję.
 
 ```bash
 cat /etc/os-release
@@ -104,9 +113,9 @@ dpkg -L openvpn | grep -E 'auth-pam|openvpn-server@'
 systemctl cat openvpn-server@.service
 ```
 
-Sprawdź wersje PAM, ścieżki modułów, ograniczenia systemd, dostępność algorytmów, wariant DCO, czas UTC na hoście i w kontenerze. Dodatkowe pakiety instaluj dopiero po wyborze wariantu autoryzacji. Nie zakładaj, że moduł obecny w jednej wersji Ubuntu jest utrzymywany i dostępny w każdej innej.
+Sprawdź wersje PAM, ścieżki modułów, ograniczenia systemd, dostępność algorytmów, wariant DCO, czas UTC na hoście i w kontenerze. Dodatkowe pakiety instaluj dopiero po wyborze wariantu autoryzacji. Nie zakładaj, że moduł obecny w jednej wersji Ubuntu jest utrzymywany i dostępny w każdej innej ani w Debianie.
 
-**Odbiór L0.** Kontener działa, host widzi adres transportowy, utworzenie i usunięcie testowego TUN działa, wersje są zapisane. Istniejące VPN i trasa do administratora pozostają bez zmian.
+**Odbiór L0.** Kontenery serwera i klientów działają, klienci widzą adres transportowy serwera, utworzenie i usunięcie testowego TUN działa w każdym z nich, wersje są zapisane. Istniejące VPN i trasa do administratora pozostają bez zmian.
 
 ## 4. Etap L1 — najpierw prawdziwy tunel
 
@@ -132,14 +141,18 @@ persist-tun
 
 Uzupełnij local, port, ca, cert, key, dh, parametry TLS, tls-crypt-v2, status, logowanie i ścieżki runtime. Wybierz aktualnie wspierane AEAD, minimum TLS 1.2 i wyłącz kompresję. Zweryfikuj zgodność z daną wersją serwera i klienta. Nie włączaj duplicate-cn, username-as-common-name, client-to-client, dynamicznej puli ani CCD DEFAULT. Nie wysyłaj klientowi redirect-gateway, DNS ani tras firmowych. Przykład CCD dla laboratoryjnego CN lab-alfa-laptop to pojedyncza dyrektywa `ifconfig-push 10.203.47.10 255.255.255.0`.
 
-### HOST — rzeczywisty klient
+### LXC — rzeczywisty klient w osobnym kontenerze
 
-1. Pobierz pojedynczy testowy profil do prywatnego katalogu runtime poza repozytorium. Plik powinien zawierać remote z adresem LXC, remote-cert-tls server, verify-x509-name z oczekiwaną nazwą serwera, ca, cert, key oraz tls-crypt-v2 klienta. Odczytaj i zweryfikuj dozwolone dyrektywy przed uruchomieniem z podwyższonymi uprawnieniami. Zabroń zewnętrznych skryptów, pluginów, dołączanych konfiguracji i management w pobranym profilu.
-2. Uruchom klienta OpenVPN na hoście, najlepiej w oddzielnej sieciowej przestrzeni nazw z osiągalnym adresem LXC. Gdy do izolacji potrzebna byłaby przebudowa sieci hosta, użyj odrębnego testowego TUN na hoście, po sprawdzeniu braku kolizji. Ustaw route-nopull i route-noexec. Oceń także automatyczną trasę bezpośrednio podłączonej podsieci TUN. Kontroluj PID i czas trwania. Nie wywołuj killall ani restartu usług sieciowych.
-3. Potwierdź jednocześnie zakończoną negocjację TLS, oczekiwany CN i IP w statusie serwera, adres klienta na hoście i odpowiedź z adresu tunelu serwera. Sprawdź `ip route get 10.203.47.1` i użyj `ping -I <interfejs_testowy> -c 3 10.203.47.1`. Sam ping do adresu transportowego LXC nie potwierdza działania VPN.
-4. Zamknij tylko własny proces. Sprawdź zniknięcie testowego TUN, tras i plików tymczasowych. Połącz ponownie i sprawdź ten sam IP. Porównaj stan hosta przed i po. Zapisz czas pełnego cyklu.
+1. Prześlij pojedynczy testowy profil do prywatnego katalogu runtime w kontenerze klienta. Plik powinien zawierać remote z adresem kontenera serwera, remote-cert-tls server, verify-x509-name z oczekiwaną nazwą serwera, ca, cert, key oraz tls-crypt-v2 klienta. Zabroń zewnętrznych skryptów, pluginów i dołączanych konfiguracji w profilu.
+2. Uruchom w kontenerze standardowego klienta OpenVPN. Kontroluj jego PID i czas trwania. Nie wywołuj killall. Sieć, trasy i usługi hosta pozostają poza testem.
+3. Potwierdź jednocześnie zakończoną negocjację TLS, oczekiwany CN i IP w statusie serwera, adres klienta w jego kontenerze i odpowiedź z adresu tunelu serwera. Użyj `ping -I <interfejs_testowy> -c 3 10.203.47.1`. Sam ping do adresu transportowego serwera nie potwierdza działania VPN.
+4. Zamknij tylko własny proces. Sprawdź zniknięcie testowego TUN i plików tymczasowych. Połącz ponownie i sprawdź ten sam IP. Zapisz czas pełnego cyklu.
 
-**Odbiór L1.** Co najmniej dwa poprawne zestawienia tunelu z tym samym IP oraz kontrolowana odmowa dla nieznanego urządzenia. Test nie modyfikuje produkcyjnych usług.
+### HOST — jeden test końcowy
+
+Klient na hoście wymaga roota, dlatego nie należy do automatycznych testów. Wykonaj go raz, po I4, z gotowym wydaniem. Test uruchamia użytkownik przez sudo według instrukcji z docs/. Przed uruchomieniem sprawdź dyrektywy profilu, kolizje podsieci i TUN, a w profilu użyj route-nopull. Porównaj trasy, DNS i WireGuard hosta przed testem i po nim.
+
+**Odbiór L1.** Uruchamiane jednym poleceniem co najmniej dwa poprawne zestawienia tunelu między kontenerami z tym samym IP oraz kontrolowana odmowa dla nieznanego urządzenia. Test powtórzony na wszystkich wspieranych systemach. Test nie modyfikuje produkcyjnych usług.
 
 ## 5. Etap L2 — decyzja o mechanizmie autoryzacji
 
@@ -164,7 +177,7 @@ To najważniejszy eksperyment przed budową pełnego CLI. Wygeneruj cztery urzą
 
 ### 5.2. Prototyp dla jednej instancji
 
-- Dokumentacja OpenVPN opisuje auth-user-pass-optional jako przekazanie pustych danych do modułu lub skryptu. W przejrzanym kodzie standardowej wtyczki auth-pam znajduje się warunek niepustej nazwy użytkownika. Zweryfikuj wersję pakietu Ubuntu. Samo ustawienie tej opcji z auth-pam nie rozwiązuje automatycznie czterech trybów.
+- Dokumentacja OpenVPN opisuje auth-user-pass-optional jako przekazanie pustych danych do modułu lub skryptu. W przejrzanym kodzie standardowej wtyczki auth-pam znajduje się warunek niepustej nazwy użytkownika. Zweryfikuj wersję pakietu dystrybucji. Samo ustawienie tej opcji z auth-pam nie rozwiązuje automatycznie czterech trybów.
 - Najpierw wykonaj test diagnostyczny na syntetycznych kontach. Sprawdź, czy dana wersja wywołuje kontrolę dla cert bez danych i dla trzech pozostałych profili. Nie zostawiaj ścieżki diagnostycznej akceptującej niezweryfikowane dane. Nie stosuj fikcyjnego wspólnego hasła ani globalnego nullok.
 - Kandydat do eksperymentu to ograniczony program wybierający politykę przez auth-user-pass-verify z via-file i prywatnym tmp-dir w /run. Użyj script-security 2 wyłącznie jeśli wybrana metoda tego wymaga. Sprawdź właściciela i tryb plików oraz sprzątanie przy timeout. Nigdy nie używaj via-env do przekazywania hasła. Potwierdź zachowanie przy braku danych, limity pól, czas wywołania i wpływ na inne sesje.
 - Osobno rozstrzygnij dostęp do PAM po obniżeniu uprawnień. Skrypt wywołany jako vpn-svc sam nie otrzymuje praw dedykowanego użytkownika vpn-auth. Nie dawaj mu sudo, prawa odczytu wszystkich sekretów ani roota. Oceń minimalny lokalny proces uwierzytelniający uruchamiany przez systemd z gniazdem Unix i sprawdzaniem SO_PEERCRED, jeśli wymagany jest rozdział uprawnień. Ogranicz go do walidacji, bez komend administracyjnych i portów TCP. Porównaj z gotowymi modułami i kosztami utrzymania. Opisz decyzję w docs/ADR-001-auth.md przed wdrożeniem pełnego wariantu.
@@ -180,7 +193,7 @@ To najważniejszy eksperyment przed budową pełnego CLI. Wygeneruj cztery urzą
 - Przy resecie zgubionego telefonu zablokuj użycie starego sekretu i rozłącz powiązane sesje. Nie zmieniaj trybu na cert w oczekiwaniu na nowy TOTP. W przypadku utraty urządzenia z profilem zablokuj także odpowiedni certyfikat.
 - Zacznij bez auth-gen-token. Osobno przetestuj renegocjację, ponowne połączenie po uśpieniu i zmianę sieci. Token wprowadź wyłącznie po udowodnieniu, że blokada, wymiana certyfikatu, reset i zaostrzenie polityki nie dają się ominąć przez wznowienie. Nie wyłączaj renegocjacji jako obejścia. Okres ważności tokenu i maksymalny czas sesji opisuj oddzielnie.
 
-**Odbiór L2.** Cztery prawidłowe logowania, odmowy z sekcji 11, brak sekretów w logach, osobna walidacja tożsamości i skuteczna odmowa przy awarii. Zapisz wersje i wynik każdego przypadku, także nieudanego. Przed tym etapem nie deklaruj jednej instancji jako rozwiązania zweryfikowanego.
+**Odbiór L2.** Pełna macierz 4 × 4 z sekcji 11.1 oraz A01–A07 z rzeczywistym klientem, brak sekretów w logach, osobna walidacja tożsamości i skuteczna odmowa przy awarii. Zapisz wersje i wynik każdego przypadku, także nieudanego. Przed tym etapem nie deklaruj jednej instancji jako rozwiązania zweryfikowanego. Zachowanie przy renegocjacji z TOTP zmierz już w L2, bo wpływa na wybór mechanizmu. Pozostałe testy zaliczaj w etapach podanych w sekcji 11.2, gdy istnieją potrzebne funkcje.
 
 ## 6. Etap I1 — struktura projektu i dane
 
@@ -196,7 +209,7 @@ Proponowana organizacja modułów Python 3. Zależności do zarządzania ogranic
 | src/vpnctl/operations.py, sessions.py, audit.py | Zmiany wieloetapowe, rozłączenia, dziennik i naprawa |
 | runtime/ | Minimalny komponent decyzji wybrany po L2, bez importowania menu lub modułów administracyjnych |
 | packaging/, templates/ | Instalator, migracje, przykładowa konfiguracja, jednostki systemd, szablony .ovpn bez danych |
-| lab/, tests/unit/, tests/integration/, tests/e2e/ | Sterowanie kontenerem, testy bez roota, integracja systemowa i połączenia host → LXC |
+| lab/, tests/unit/, tests/integration/, tests/e2e/ | Sterowanie kontenerami, testy bez roota, integracja systemowa i połączenia klient LXC → serwer LXC |
 
 Dodaj .gitignore dla profili, PKI, sekretów, QR, baz i plików WAL, backupów, stanu labu, prywatnych raportów i katalogów roboczych. Generuj dane syntetyczne poza repozytorium. Przed każdym wydaniem sprawdzaj zawartość archiwum według listy dozwolonych plików. Sam .gitignore nie chroni zawartości archiwum.
 
@@ -313,21 +326,21 @@ Przygotuj docelowe cele Makefile lub równoważne polecenia lab. Poniższe nazwy
 |---|---|
 | make doctor | Odczyt zależności, menedżera, sieci, konfliktów i praw bez zmian |
 | make test-unit | Testy offline bez uprawnień administratora |
-| make lab-up | Utwórz albo zweryfikuj własny LXC, przygotuj pakiety, zapisz identyfikator |
+| make lab-up | Utwórz albo zweryfikuj własne kontenery serwera i klientów, przygotuj pakiety, zapisz identyfikator. Obraz wybiera parametr IMAGE |
 | make build | Zbuduj wersjonowane archiwum z jawnej listy plików i manifest SHA-256 |
-| make lab-deploy | Prześlij wydanie, porównaj z sumą na hoście i uruchom w LXC instalator |
-| make lab-smoke | Połącz klienta hosta z LXC, sprawdź IP, ruch i czyste rozłączenie |
+| make lab-deploy | Prześlij wydanie, porównaj z sumą na hoście i uruchom instalator w kontenerze serwera |
+| make lab-smoke | Połącz klienta z kontenera klienckiego z serwerem, sprawdź IP, ruch i czyste rozłączenie |
 | make lab-auth | Wykonaj pełną macierz czterech polityk i przypadki odmowy |
 | make lab-test | Testy cyklu życia, operacji równoległych, awarii i rollbacku |
 | make lab-status | Podaj wersję, status usługi, testowe IP i wyniki bez sekretów |
-| make lab-stop | Zatrzymaj własne procesy klienta i testowy LXC, zachowaj stan |
+| make lab-stop | Zatrzymaj własne procesy klienta i kontenery labu, zachowaj stan |
 | make lab-destroy | Osobne jawne usunięcie tylko oznaczonego labu po weryfikacji ID i nazwy |
 
-Codzienna iteracja powinna ograniczać się do test-unit, build, lab-deploy i wybranego testu. Nie przebudowuj kontenera dla pojedynczej zmiany kodu. Przy dłuższych operacjach ustaw limity czasu, raportuj dokładny etap błędu i zawsze sprzątaj zasoby klienta w finally. Nie modyfikuj domyślnego profilu LXC.
+Codzienna iteracja powinna ograniczać się do test-unit, build, lab-deploy i wybranego testu. Nie przebudowuj kontenerów dla pojedynczej zmiany kodu. Przy dłuższych operacjach ustaw limity czasu, raportuj dokładny etap błędu i zawsze sprzątaj zasoby klienta w finally. Nie modyfikuj domyślnego profilu LXD.
 
 ### Instalator serwerowy
 
-- Dostarcz tryby check, install, upgrade, rollback. Instalator jest niezależny od LXC. Ustal docelowy katalog, np. /opt/vpnctl/releases/<wersja>, i przełącznik current zarządzany przez root. Zweryfikuj archiwum, odrzuć ścieżki bezwzględne, przejścia poza katalog, nieoczekiwane dowiązania i pliki. Przy wdrożeniu poza labem potwierdź autentyczność wydania z zaufanego kanału.
+- Dostarcz tryby check, install, upgrade, rollback. Instalator jest niezależny od LXC i działa na wspieranych wydaniach Ubuntu i Debiana. Ustal docelowy katalog, np. /opt/vpnctl/releases/<wersja>, i przełącznik current zarządzany przez root. Zweryfikuj archiwum, odrzuć ścieżki bezwzględne, przejścia poza katalog, nieoczekiwane dowiązania i pliki. Przy wdrożeniu poza labem potwierdź autentyczność wydania z zaufanego kanału.
 - Sprawdź stan przed zmianą, wykonaj spójny backup i zapisz manifest własnych plików. Powtórzenie nie nadpisuje lokalnych sekretów, CA, szablonów administratora ani adresów. Nie zastępuj konfiguracji innych instancji, reguł NAT, sysctl, DNS i WireGuard.
 - Migracje przeprowadź na kopii próbnej. Zweryfikuj uprawnienia i działanie usług. Przeładuj tylko potrzebne elementy zainstalowanej instancji. Jeśli zmiana wymaga przerwania VPN, zaznacz to przed wdrożeniem.
 - Wycofuj wersję oprogramowania wraz ze zgodnym schematem. Zachowuj blokady i najnowsze unieważnienia. Przy niepewności co do odwołań odmawiaj dostępu do czasu uzgodnienia stanu z CA. Nigdy nie przywracaj bezwarunkowo starszej CRL lub starego rejestru.
@@ -341,9 +354,9 @@ Codzienna iteracja powinna ograniczać się do test-unit, build, lab-deploy i wy
 
 ## 11. Macierz testów i kryteria odbioru
 
-W każdym teście zapisuj ID, wersję wydania, środowisko, warunek początkowy, oczekiwany wynik, wynik zaobserwowany, czas trwania, bezpieczny dowód i status PASS, FAIL, BLOCKED lub NOT RUN. Przy odmowie potwierdź przyczynę po stronie serwera, brak sesji i brak dostępu przez tunel. Timeout sieciowy sam nie potwierdza prawidłowej odmowy. Przed serią odmów i po niej uruchom pozytywny test kontrolny z tej samej maszyny.
+W każdym teście zapisuj ID, wersję wydania, środowisko, warunek początkowy, oczekiwany wynik, wynik zaobserwowany, czas trwania, bezpieczny dowód i status PASS, FAIL, BLOCKED lub NOT RUN. Przy odmowie potwierdź przyczynę po stronie serwera, brak sesji i brak dostępu przez tunel. Timeout sieciowy sam nie potwierdza prawidłowej odmowy. Przed serią odmów i po niej uruchom pozytywny test kontrolny z tego samego kontenera.
 
-### 11.1. Macierz obowiązkowa host → LXC
+### 11.1. Macierz obowiązkowa klient LXC → serwer LXC
 
 W każdym wierszu użyj właściwego certyfikatu dla danego urządzenia. Zmieniaj wyłącznie sposób podania danych i ich zawartość. Dla tej macierzy projekt zakłada ścisłe odrzucanie nadmiarowych pól, także w trybie cert. Zweryfikuj, co rzeczywiście przekazuje używany klient. Nie traktuj hasła złożonego wyłącznie z cyfr jako TOTP na podstawie wyglądu.
 
@@ -358,6 +371,18 @@ Użyj różnych wartości testowego hasła i TOTP. Generuj świeży kod z odręb
 
 ### 11.2. Scenariusze dodatkowe
 
+Etap zaliczenia zależy od dostępności testowanej funkcji:
+
+| Etap | Testy |
+|---|---|
+| L2 | A01–A07 oraz pomiar renegocjacji z TOTP |
+| I1 | S02 |
+| I2 | A09, A10, N01–N07, P04, S03–S04 |
+| I3 | A08, P01–P03 |
+| I4 | S01, S06, S07, końcowy test klienta na hoście i S08 |
+| I5 | Kontrola monitoringu, kopii i odtworzenia |
+| Każdy | S05 |
+
 | ID | Próba | Oczekiwany dowód |
 |---|---|---|
 | A01 | Brak certyfikatu, obca CA, wygasły certyfikat, zły typ EKU, odwołany serial | Każdy wariant odrzucony osobno |
@@ -370,13 +395,13 @@ Użyj różnych wartości testowego hasła i TOTP. Generuj świeży kod z odręb
 | A08 | Usunięta, nieczytelna, uszkodzona lub nieważna CRL po starcie | Nowe sesje odrzucone, alarm i powrót po poprawnej publikacji |
 | A09 | Zaostrzenie polityki, reset hasła i TOTP podczas sesji | Stara sesja wygasa zgodnie z polityką, stare dane nie działają |
 | A10 | Renegocjacja, utrata transportu, wznowienie, restart serwera | Udokumentowana obsługa ponownej autoryzacji bez pominięcia wymagań |
-| N01 | Przydział ręczny i automatyczny, ponowne połączenie, restart LXC | Ten sam adres w bazie, CCD, statusie i na hoście |
+| N01 | Przydział ręczny i automatyczny, ponowne połączenie, restart LXC | Ten sam adres w bazie, CCD, statusie i w kontenerze klienta |
 | N02 | Dwa równoległe add z tym samym IP, pełna pula i adresy wyłączone | Najwyżej jeden sukces na IP, brak osieroconych aktywnych certyfikatów |
 | N03 | Brak CCD, błędny adres w CCD, konflikt IP lub plik DEFAULT | Bez przydziału zastępczego, raport audytu |
 | N04 | Usunięcie, kolejne add, jawne ip release | Brak automatycznego dziedziczenia IP i zapis operatora zwalniającego |
 | N05 | Dwa różne urządzenia i ponowne połączenie tym samym CN | Brak równoczesnych sesji z jednym IP, brak przerwania obcego klienta |
 | N06 | Kontrolowany test zgodności źródłowego IP klienta z przydziałem, także dla wolnego IP | Obcy adres nie dociera do chronionej usługi. Jeśli dociera, zablokuj odbiór filtrowania po IP i zaprojektuj dodatkową kontrolę |
-| N07 | Próbna reguła dla ograniczonego klienta w odizolowanej sieci testowej LXC | Dozwolony cel działa, drugi cel i usługi Ubuntu są niedostępne, liczniki widzą IP przed SNAT |
+| N07 | Próbna reguła dla ograniczonego klienta w odizolowanej sieci testowej LXC | Dozwolony cel działa, drugi cel i usługi serwera są niedostępne, liczniki widzą IP przed SNAT |
 | P01 | Odnowienie, rekey, wymiana przy utracie urządzenia | Stały IP, właściwy odcisk, poprzedni certyfikat odrzucony po wycofaniu |
 | P02 | Niedostępna CA i blokada online, później synchronizacja CRL | Dostęp odebrany od razu, kolejka operacji zamknięta po synchronizacji |
 | P03 | Usunięcie eksportu po TTL, przerwanie generowania, sprawdzenie katalogów roboczych | Brak dodatkowych kopii kluczy klienta i sekretów w archiwach |
@@ -390,7 +415,7 @@ Użyj różnych wartości testowego hasła i TOTP. Generuj świeży kod z odręb
 | S07 | Wyłączenie komputera administracyjnego lub brak dostępu do katalogu projektu | LXC uwierzytelnia klientów z zainstalowanego wydania bez udziału repozytorium |
 | S08 | Porównanie stanu hosta i sesji równoległych przed i po testach | Zachowane trasy, DNS, WireGuard, działające połączenie administracyjne, brak pozostawionych procesów |
 
-Dla N07 można dodać w samym laboratorium izolowaną przestrzeń sieciową symulującą LAN z dwoma adresami usług. Sprawdź, że ruch rzeczywiście przechodzi przez FORWARD, a ruch do samego Ubuntu przez INPUT. Nie uznawaj testu dwóch lokalnych adresów serwera za test przekazywania ruchu. Jeśli ograniczenia kontenera uniemożliwiają ten wariant, zgłoś BLOCKED bez rozszerzania uprawnień całego LXC. Dla N05 użyj niezależnych przestrzeni sieciowych klientów na hoście, jeśli to konieczne. Sprawdź wariant DCO używany docelowo.
+Dla N07 można dodać w samym laboratorium izolowaną przestrzeń sieciową symulującą LAN z dwoma adresami usług. Sprawdź, że ruch rzeczywiście przechodzi przez FORWARD, a ruch do samego serwera przez INPUT. Nie uznawaj testu dwóch lokalnych adresów serwera za test przekazywania ruchu. Jeśli ograniczenia kontenera uniemożliwiają ten wariant, zgłoś BLOCKED bez rozszerzania uprawnień całego LXC. Dla N05 użyj osobnych kontenerów klientów. Sprawdź wariant DCO używany docelowo.
 
 ### 11.3. Testy końcowe urządzeń
 
@@ -398,23 +423,23 @@ Dla Windows, Androida i iOS zapisz wersję systemu oraz OpenVPN Connect. Na każ
 
 ## 12. Kolejność dostarczania i definicja zakończenia
 
-- [ ] L0 — raport hosta, wybrany backend, identyfikator LXC, obraz i test TUN.
-- [ ] L1 — działający tunel z klienta na hoście do LXC, powtarzalne połączenie i sprzątanie.
-- [ ] L2 — decyzja o autoryzacji poparta macierzą 4 × 4 i odmowami, jawnie opisane ograniczenia.
+- [ ] L0 — raport hosta, wybrany backend, identyfikator labu, obrazy i test TUN w kontenerach serwera i klientów.
+- [ ] L1 — działający tunel między kontenerami, powtarzalne połączenie i sprzątanie, na Ubuntu 24.04, Ubuntu 26.04 i Debianie 13.
+- [ ] L2 — decyzja o autoryzacji poparta macierzą 4 × 4 i A01–A07, zmierzona renegocjacja z TOTP, jawnie opisane ograniczenia.
 - [ ] I1 — testy jednostkowe rejestru, walidacji, adresacji i kontroli praw.
 - [ ] I2 — CLI i menu, trwałe operacje, zarządzanie klientami, sesjami oraz automatyczne testy.
 - [ ] I3 — cały cykl życia certyfikatu i profilu, separacja CA i odtworzenie po awarii.
-- [ ] I4 — wydanie, instalacja na czystym LXC, powtórne wdrożenie i rollback.
+- [ ] I4 — wydanie, instalacja na czystych kontenerach wspieranych systemów, powtórne wdrożenie i rollback, końcowy test klienta na hoście uruchomiony przez użytkownika.
 - [ ] I5 — audyt, Zabbix, kopie, test odtworzenia i raport wpływu na hosta.
 - [ ] Pilotaż — osobna tabela dla Windows, Androida i iOS. Brak testów mobilnych nie blokuje zakończenia pracy laboratoryjnej, ale ogranicza deklarowany zakres zgodności.
 - [ ] Przekazanie — README, instrukcja administratora, instalacji, użytkownika i wycofania, przykładowa konfiguracja bez sekretów, raport testów i lista otwartych ryzyk.
 
-W raporcie końcowym podaj osobno stan implementacji, wynik testów Linux host → LXC, wynik zgodności platform i gotowość do wdrożenia. Nie publikuj wydania jako gotowego do produkcji przy niezaliczonej kontroli obowiązkowego certyfikatu, pominięciu składnika, konflikcie przydziału IP, nieskutecznej blokadzie, wycieku sekretów lub nierozstrzygniętej izolacji ruchu. Produkcję wdrażaj w osobnym zadaniu po sprawdzeniu rzeczywistych tras, interfejsów, polityki FORWARD, NAT, reguł WireGuard PostUp/PostDown i zapewnieniu awaryjnego dostępu administracyjnego. Nie przenoś laboratoryjnej PKI.
+W raporcie końcowym podaj osobno stan implementacji, wynik testów Linux między kontenerami i końcowego testu z hosta, wynik zgodności platform i gotowość do wdrożenia. Nie publikuj wydania jako gotowego do produkcji przy niezaliczonej kontroli obowiązkowego certyfikatu, pominięciu składnika, konflikcie przydziału IP, nieskutecznej blokadzie, wycieku sekretów lub nierozstrzygniętej izolacji ruchu. Produkcję wdrażaj w osobnym zadaniu po sprawdzeniu rzeczywistych tras, interfejsów, polityki FORWARD, NAT, reguł WireGuard PostUp/PostDown i zapewnieniu awaryjnego dostępu administracyjnego. Nie przenoś laboratoryjnej PKI.
 
 ## 13. Dokumentacja do sprawdzenia dla zainstalowanych wersji
 
 - [OpenVPN 2.6 Manual](https://openvpn.net/community-docs/community-articles/openvpn-2-6-manual/) — auth-user-pass-optional, via-file, CCD, CRL, management, zmienne certyfikatu, tokeny.
-- [Kod auth-pam](https://github.com/OpenVPN/openvpn/blob/master/src/plugins/auth-pam/auth-pam.c) i [instrukcja modułu](https://github.com/OpenVPN/openvpn/blob/master/src/plugins/auth-pam/README.auth-pam) — porównaj z tagiem i poprawkami pakietu Ubuntu.
+- [Kod auth-pam](https://github.com/OpenVPN/openvpn/blob/master/src/plugins/auth-pam/auth-pam.c) i [instrukcja modułu](https://github.com/OpenVPN/openvpn/blob/master/src/plugins/auth-pam/README.auth-pam) — porównaj z tagiem i poprawkami pakietu Ubuntu i Debiana.
 - [Google Authenticator PAM](https://github.com/google/google-authenticator-libpam) — narzędzie rejestracji, format pliku, prawa i mechanizmy ograniczenia prób.
 - [Easy-RSA](https://github.com/OpenVPN/easy-rsa/blob/master/README.quickstart.md) i [odnowienie i odwołanie](https://github.com/OpenVPN/easy-rsa/blob/master/doc/EasyRSA-Renew-and-Revoke.md).
 - [OpenVPN Connect](https://openvpn.net/connect-docs/import-profile/) — import zunifikowanych plików.
