@@ -31,6 +31,7 @@ NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
 UID = re.compile(r"u[0-9]{1,9}")
 MAX_PASSWORD = 256
 LIMIT_WINDOW, LIMIT_DEVICE, LIMIT_USER = 30, 3, 10
+TOKEN_MAX = 168 * 3600
 SCRYPT_MAX = {"n": 2 ** 17, "r": 8, "p": 4}
 
 
@@ -139,10 +140,11 @@ class Limiter:
 
 
 class Authenticator:
-    def __init__(self, policy=POLICY, ccd=CCD, secrets=SECRETS, pam=pam_check, clock=time.monotonic):
+    def __init__(self, policy=POLICY, ccd=CCD, secrets=SECRETS, pam=pam_check, clock=lambda: time.clock_gettime(time.CLOCK_BOOTTIME)):
         self.policy, self.ccd, self.secrets, self.pam = Path(policy), Path(ccd), Path(secrets), pam
+        self.clock = clock  # liczy też czas uśpienia, więc token nie „zatrzymuje się” razem z serwerem
         self.limiter, self.locks, self.guard = Limiter(clock), {}, threading.Lock()
-        self.tokens = {}  # session_id -> odcisk decyzji; tylko z auth-gen-token external-auth
+        self.tokens = {}  # session_id -> (odcisk decyzji, czas zalogowania); tylko z auth-gen-token external-auth
 
     def _user_lock(self, uid):
         with self.guard:
@@ -226,6 +228,13 @@ class Authenticator:
             raise Deny("otp_format")
         return password, otp
 
+    def token_lifetime(self):
+        """Czytane przy każdym użyciu tokenu, więc zmiana działa od razu, także dla wydanych wcześniej."""
+        v = self._load(self.policy / "settings.json", "settings_missing").get("token_lifetime_seconds")
+        if type(v) is not int or not 0 < v <= TOKEN_MAX:
+            raise Deny("settings_invalid")
+        return v
+
     def verify_factors(self, dev, user, password, otp, slow):
         uid = user["id"]
         with self._user_lock(uid):  # równoległe użycie jednego kodu nie może przejść dwa razy
@@ -258,11 +267,16 @@ class Authenticator:
         if not isinstance(username, str) or not isinstance(password, str):
             raise Deny("request_invalid")
         state, sid = req.get("session_state"), req.get("session_id")
-        bind = (dev["cn"], dev["sha256"], dev["mode"], dev.get("version"), user["id"], user.get("version"))
+        need_pw, need_otp = MODES[dev["mode"]]
+        bind = (dev["cn"], dev["sha256"], dev["mode"], dev.get("version"), user["id"], user.get("version"),
+                need_pw and user.get("password_version"), need_otp and user.get("totp_version"))
         if state in ("Authenticated", "AuthenticatedEmptyUser"):
             # Token nie zastępuje polityki: musi należeć do tej samej, niezmienionej tożsamości.
-            if not sid or self.tokens.get(sid) != bind:
+            known, since = self.tokens.get(sid, (None, 0))
+            if not sid or known != bind:
                 raise Deny("token_not_bound")
+            if self.clock() - since >= self.token_lifetime():
+                raise Deny("token_expired")
             if state == "Authenticated" and MODES[dev["mode"]] != (False, False) and username != user["login"]:
                 raise Deny("login_mismatch")
             return dev, user
@@ -275,7 +289,7 @@ class Authenticator:
             with self.guard:
                 while len(self.tokens) >= 4096:
                     self.tokens.pop(next(iter(self.tokens)))
-                self.tokens[sid] = bind
+                self.tokens[sid] = (bind, self.clock())
         return dev, user
 
 

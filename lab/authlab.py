@@ -82,6 +82,7 @@ install -d -m 0755 /usr/local/libexec/vpnctl /etc/systemd/system/openvpn-server@
             # bez kodów ratunkowych; reset wykonuje administrator
             f[f"/var/lib/vpn-auth/totp/{u['id']}"] = (f"{u['totp']}\n\" RATE_LIMIT 3 30\n\" WINDOW_SIZE 3\n\" DISALLOW_REUSE\n\" TOTP_AUTH\n",
                                                      "vpn-auth", "vpn-auth", 0o600)
+        f["/etc/openvpn/vpnctl-policy/settings.json"] = (json.dumps({"schema": 1, "token_lifetime_seconds": 28800}), "root", "vpn-auth", 0o640)
         for cn in self.devices:
             f[f"/etc/openvpn/vpnctl-policy/devices/{cn}.json"] = (self.device_file(cn), "root", "vpn-auth", 0o640)
         lab.push("srv", f)

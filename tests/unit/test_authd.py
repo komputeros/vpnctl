@@ -30,6 +30,7 @@ class Decide(unittest.TestCase):
         (self.d / "passwords/u1").write_text(a.hash_password(PW, n=2 ** 14, p=1))
         (self.d / "totp/u1").write_text("x")
         os.chmod(self.d / "totp/u1", 0o600)
+        self.w("settings.json", {"schema": 1, "token_lifetime_seconds": 28800})
         for m in a.MODES:
             self.dev(m)
         self.auth = a.Authenticator(self.d, self.d / "ccd", self.d, pam=lambda s, u, c: self.pam_ok and c == OTP, clock=lambda: self.now)
@@ -123,6 +124,21 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.go("cert-totp", **{**tok, "session_id": "t"}), "token_not_bound")
         for s in ("Expired", "Invalid", "ExpiredEmptyUser", "cokolwiek"):
             self.assertEqual(self.go("cert-totp", **{**tok, "session_state": s}), "token_invalid")
+        self.now = 28799
+        self.assertEqual(self.go("cert-totp", **tok), "ok")
+        self.now = 28800
+        self.assertEqual(self.go("cert-totp", **tok), "token_expired")
+        self.w("settings.json", {"schema": 1, "token_lifetime_seconds": 86400})  # wydłużenie działa na wydany token
+        self.assertEqual(self.go("cert-totp", **tok), "ok")
+        self.w("settings.json", {"schema": 1, "token_lifetime_seconds": 0})
+        self.assertEqual(self.go("cert-totp", **tok), "settings_invalid")
+        self.w("settings.json", {"schema": 1, "token_lifetime_seconds": 86400})
+        user = {"schema": 1, "id": "u1", "login": "robert", "enabled": True, "version": 1}
+        self.w("users/u1.json", {**user, "password_version": 2})  # zmiana hasła nie dotyczy trybu cert-totp
+        self.assertEqual(self.go("cert-totp", **tok), "ok")
+        self.w("users/u1.json", {**user, "totp_version": 2})
+        self.assertEqual(self.go("cert-totp", **tok), "token_not_bound")
+        self.w("users/u1.json", user)
         self.dev("cert-totp", version=2)
         self.assertEqual(self.go("cert-totp", **tok), "token_not_bound")
 

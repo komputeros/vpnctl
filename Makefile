@@ -4,7 +4,7 @@ ARG := $(if $(ID),--id $(ID))
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: test-unit lab-up lab-new lab-status lab-check lab-smoke lab-auth lab-reneg lab-stop lab-destroy
-test-unit:      ; python3 tests/unit/test_authd.py
+test-unit:      ; tests/unit/run.sh
 lab-up:         ; python3 lab/lab.py up $(ARG) --image $(IMAGE)
 lab-new:        ; python3 lab/lab.py up --new --image $(IMAGE)
 lab-status:     ; python3 lab/lab.py status $(ARG)

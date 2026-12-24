@@ -156,6 +156,8 @@ Klient na hoście wymaga roota, dlatego nie należy do automatycznych testów. W
 
 ## 5. Etap L2 — decyzja o mechanizmie autoryzacji
 
+**Wynik (24.12.2026):** L2 zaliczony na Ubuntu 24.04, Ubuntu 26.04 i Debianie 13. Jedna instancja wystarcza. Obowiązuje [ADR-001](docs/ADR-001-auth.md): helper `auth-user-pass-verify`, osobny demon `vpnctl-authd`, hasła scrypt z biblioteki standardowej, TOTP przez dedykowaną usługę PAM i `auth-gen-token` z `external-auth`. Gdzie dalszy tekst opisuje warianty do sprawdzenia, rozstrzyga ADR.
+
 To najważniejszy eksperyment przed budową pełnego CLI. Wygeneruj cztery urządzenia i co najmniej dwóch użytkowników. Przypisz dwa różne tryby urządzeniom jednego właściciela. Wszystkie profile zawierają indywidualny certyfikat i klucz. Hasło oznacza hasło VPN sprawdzane na serwerze. Hasło szyfrujące klucz PEM jest osobną opcją lokalną. Tryb cert ma działać bez jakiegokolwiek pytania o hasło.
 
 | Tryb | Wejście klienta | Wymagana decyzja serwera |
@@ -191,6 +193,7 @@ To najważniejszy eksperyment przed budową pełnego CLI. Wygeneruj cztery urzą
 - Dla TOTP użyj libpam-google-authenticator i osobnego pliku na niezmienny identyfikator właściciela. Rejestruj sekret jeden raz, lokalnie wyświetl QR na prywatnym terminalu, potwierdź kod z aplikacji i dopiero wtedy aktywuj. Nie wysyłaj sekretu do zewnętrznego generatora QR. Nie przesyłaj go razem z profilem. Nie pokazuj ponownie istniejącego sekretu przy dodaniu urządzenia.
 - Proponowane ustawienia testowe to 30 s, 6 cyfr, okno 3, zakaz powtórzeń i 3 próby na 30 s. Testuj równoległe użycie jednego kodu przez dwa urządzenia tego samego użytkownika. Jeśli moduł przyjmuje kody ratunkowe, podejmij i udokumentuj jawną decyzję o ich obsłudze. W pierwszej wersji preferuj wyłączenie i reset przez administratora po potwierdzeniu tożsamości.
 - Przy resecie zgubionego telefonu zablokuj użycie starego sekretu i rozłącz powiązane sesje. Nie zmieniaj trybu na cert w oczekiwaniu na nowy TOTP. W przypadku utraty urządzenia z profilem zablokuj także odpowiedni certyfikat.
+- Czas ważności tokenu sesji jest ustawieniem konfiguracji (`token_lifetime`). Decyzja użytkownika z 24.12.2026: domyślnie 8 godzin, zmiana poleceniem `vpnctl settings token-lifetime` i w menu, bez edycji plików OpenVPN. Zakres od 5 minut do 168 godzin.
 - Zacznij bez auth-gen-token. Osobno przetestuj renegocjację, ponowne połączenie po uśpieniu i zmianę sieci. Token wprowadź wyłącznie po udowodnieniu, że blokada, wymiana certyfikatu, reset i zaostrzenie polityki nie dają się ominąć przez wznowienie. Nie wyłączaj renegocjacji jako obejścia. Okres ważności tokenu i maksymalny czas sesji opisuj oddzielnie.
 
 **Odbiór L2.** Pełna macierz 4 × 4 z sekcji 11.1 oraz A01–A07 z rzeczywistym klientem, brak sekretów w logach, osobna walidacja tożsamości i skuteczna odmowa przy awarii. Zapisz wersje i wynik każdego przypadku, także nieudanego. Przed tym etapem nie deklaruj jednej instancji jako rozwiązania zweryfikowanego. Zachowanie przy renegocjacji z TOTP zmierz już w L2, bo wpływa na wybór mechanizmu. Pozostałe testy zaliczaj w etapach podanych w sekcji 11.2, gdy istnieją potrzebne funkcje.
@@ -207,7 +210,7 @@ Proponowana organizacja modułów Python 3. Zależności do zarządzania ogranic
 | src/vpnctl/ipam.py, ccd.py, policy.py | Stałe IP, CCD, generowanie polityk |
 | src/vpnctl/pki.py, profiles.py | Adapter Easy-RSA, OpenSSL, tls-crypt-v2, walidacja i eksport |
 | src/vpnctl/operations.py, sessions.py, audit.py | Zmiany wieloetapowe, rozłączenia, dziennik i naprawa |
-| runtime/ | Minimalny komponent decyzji wybrany po L2, bez importowania menu lub modułów administracyjnych |
+| runtime/ | vpnctl-auth-helper i vpnctl-authd według ADR-001, jednostki systemd i usługa PAM, bez importowania menu lub modułów administracyjnych |
 | packaging/, templates/ | Instalator, migracje, przykładowa konfiguracja, jednostki systemd, szablony .ovpn bez danych |
 | lab/, tests/unit/, tests/integration/, tests/e2e/ | Sterowanie kontenerami, testy bez roota, integracja systemowa i połączenia klient LXC → serwer LXC |
 
@@ -279,6 +282,8 @@ vpnctl ip release 10.203.47.10
 vpnctl audit
 vpnctl recover --operation OP_ID
 vpnctl monitor --json
+vpnctl settings show
+vpnctl settings token-lifetime 8h
 ```
 
 Dla zmian dodaj --dry-run, który nie tworzy kluczy, rezerwacji i eksportów. W wyniku JSON rozdziel dane od komunikatów diagnostycznych. Kody wyjścia udokumentuj, np. 0 sukces, 2 dane wejściowe, 3 konflikt, 4 brak praw lub zależności, 5 błąd wykonania, 6 stan wymagający dokończenia. Rozróżnij blokadę konta od blokady urządzenia. Odblokowanie konta nie wznawia niezależnie zablokowanego urządzenia.
@@ -423,9 +428,9 @@ Dla Windows, Androida i iOS zapisz wersję systemu oraz OpenVPN Connect. Na każ
 
 ## 12. Kolejność dostarczania i definicja zakończenia
 
-- [ ] L0 — raport hosta, wybrany backend, identyfikator labu, obrazy i test TUN w kontenerach serwera i klientów.
-- [ ] L1 — działający tunel między kontenerami, powtarzalne połączenie i sprzątanie, na Ubuntu 24.04, Ubuntu 26.04 i Debianie 13.
-- [ ] L2 — decyzja o autoryzacji poparta macierzą 4 × 4 i A01–A07, zmierzona renegocjacja z TOTP, jawnie opisane ograniczenia.
+- [x] L0 — raport hosta, wybrany backend, identyfikator labu, obrazy i test TUN w kontenerach serwera i klientów.
+- [x] L1 — działający tunel między kontenerami, powtarzalne połączenie i sprzątanie, na Ubuntu 24.04, Ubuntu 26.04 i Debianie 13.
+- [x] L2 — decyzja o autoryzacji poparta macierzą 4 × 4 i A01–A07, zmierzona renegocjacja z TOTP, jawnie opisane ograniczenia.
 - [ ] I1 — testy jednostkowe rejestru, walidacji, adresacji i kontroli praw.
 - [ ] I2 — CLI i menu, trwałe operacje, zarządzanie klientami, sesjami oraz automatyczne testy.
 - [ ] I3 — cały cykl życia certyfikatu i profilu, separacja CA i odtworzenie po awarii.
