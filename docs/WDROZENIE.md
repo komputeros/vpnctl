@@ -215,10 +215,10 @@ sudo openvpn --config anna-laptop.ovpn
 
 Klient zapyta o login (`anna`), hasło i kod TOTP. Połączenie działa, gdy pojawi się `Initialization Sequence Completed`. Ctrl+C rozłącza. W tym czasie w drugim oknie:
 
-**KLIENT, zwykły użytkownik** (w drugim oknie)
+**KLIENT, administrator** (w drugim oknie)
 
 ```bash
-ping -c 3 10.203.47.1
+sudo ping -c 3 10.203.47.1
 ```
 
 **SERWER, administrator**
@@ -296,7 +296,10 @@ Kopię rób po każdej zmianie użytkowników i trzymaj poza serwerem.
 ```bash
 sudo systemctl stop openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-crl-update.timer vpnctl-export-clean.timer
 sudo mkdir -m 700 /root/vpnctl-przed-odtworzeniem
-sudo mv /etc/vpnctl /etc/openvpn/ccd /etc/openvpn/certificates /etc/openvpn/private /etc/openvpn/vpnctl-policy /var/lib/vpnctl /var/lib/vpn-auth /root/vpnctl-przed-odtworzeniem/
+sudo mkdir /root/vpnctl-przed-odtworzeniem/etc /root/vpnctl-przed-odtworzeniem/openvpn /root/vpnctl-przed-odtworzeniem/lib
+sudo mv /etc/vpnctl /root/vpnctl-przed-odtworzeniem/etc/
+sudo mv /etc/openvpn/ccd /etc/openvpn/certificates /etc/openvpn/private /etc/openvpn/vpnctl-policy /root/vpnctl-przed-odtworzeniem/openvpn/
+sudo mv /var/lib/vpnctl /var/lib/vpn-auth /root/vpnctl-przed-odtworzeniem/lib/
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in ~/vpnctl-kopia.enc | sudo tar -C / -xpzf -
 sudo systemctl start vpnctl-authd.socket vpnctl-crl-update.timer vpnctl-export-clean.timer openvpn-server@vpnctl
 sudo vpnctl crl update
