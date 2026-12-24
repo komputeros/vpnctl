@@ -1,41 +1,54 @@
 # Wdrożenie vpnctl na serwerze
 
-Od czystej instalacji Debiana 13 albo Ubuntu 24.04 do pierwszego połączonego klienta. Polecenia wykonuj po kolei. Przed każdym blokiem podano maszynę i konto.
+Od czystej instalacji Debiana 13 albo Ubuntu 24.04 do pierwszego połączonego klienta. Polecenia wykonuj po kolei. Przed każdym blokiem podano maszynę i konto. Bloki z dopiskiem „wariant osobny” albo „wariant lokalny” dotyczą tylko tego wariantu.
 
 ## Zanim wdrożysz
 
-vpnctl 0.3.0 to prototyp po testach w kontenerach. Nadaje się do pilotażu z kilkoma osobami. Przed szerszym użyciem brakuje:
+vpnctl 0.4.0 przeszedł testy w kontenerach. Zacznij od pilotażu z kilkoma osobami. Nie sprawdzono jeszcze:
 
-- **Osobnej CA.** Klucz CA leży bez hasła na serwerze VPN. Kto przejmie konto root, może wystawiać certyfikaty.
-- **Monitoringu.** Nikt nie dostanie alarmu, gdy usługa padnie albo CRL przestanie się odświeżać. Po 30 dniach bez odświeżenia serwer odrzuci wszystkie połączenia.
-- **Pełnej aktualizacji i wycofania zmian.** Jest wymiana programu i kopia zapasowa. Nie ma automatycznego powrotu do poprzedniego stanu.
-- **Podpisu wydania.** Suma kontrolna wykrywa uszkodzenie pliku, ale nie dowodzi, kto go przygotował.
-- **Sprawdzenia aplikacji OpenVPN Connect** na Windows, Androidzie i iOS. Testowano tylko klienta OpenVPN na Linuksie.
-- **Zdalnej rejestracji TOTP.** Kod QR widać tylko na terminalu administratora, więc użytkownik musi być przy nim.
-- **Sprawdzenia poza kontenerem:** prawdziwego routera i zapory dostawcy, startu fizycznej maszyny, dużej liczby klientów, IPv6.
+- **Aplikacji OpenVPN Connect** na Windows, Androidzie i iOS. Testowano tylko klienta OpenVPN na Linuksie.
+- **Pracy poza kontenerem:** prawdziwego routera i zapory dostawcy, startu fizycznej maszyny, dużej liczby klientów, IPv6.
+
+vpnctl niczego nie wysyła: ani profili, ani kodów, ani powiadomień.
+
+## Wybierz miejsce CA
+
+CA podpisuje certyfikaty. Kto ma jej klucz i hasło, może wystawiać dostęp do VPN.
+
+| | Osobna maszyna, zalecane | Ten sam serwer |
+|---|---|---|
+| Włamanie na serwer VPN | Klucz CA bezpieczny. Po odbudowie serwera dotychczasowe profile mogą działać dalej | Klucz CA uznaj za przejęty. Potrzebna nowa CA i nowe profile dla wszystkich |
+| Hasło CA | Wpisywane na maszynie CA | Wpisywane na serwerze, więc włamywacz z rootem może je podejrzeć |
+| Dodanie urządzenia | Trzy kroki na dwóch maszynach | Jedno polecenie |
+| Odebranie dostępu | Od razu | Od razu |
+| Dodatkowy sprzęt | Komputer lub maszyna wirtualna, włączana do podpisów | Brak |
+
+Wariant wybierasz przy instalacji. Późniejsza zmiana wymaga nowej CA i nowych profili, zobacz krok 14.
 
 ## Maszyny i konta
 
 | Maszyna | Do czego służy |
 |---|---|
-| SERWER | OpenVPN, vpnctl i CA. Ma publiczny adres albo przekierowany port UDP |
+| SERWER | OpenVPN i vpnctl. Ma publiczny adres albo przekierowany port UDP |
+| MASZYNA CA | Tylko w wariancie osobnym. Klucz CA i podpisy. Debian lub Ubuntu, nic na niej nie nasłuchuje |
 | KOMPUTER ADMINA | Paczka wydania, SSH do serwera, przekazywanie profili |
 | KLIENT | Urządzenie użytkownika VPN |
 
-| Konto na SERWERZE | Kto je tworzy | Do czego służy |
-|---|---|---|
-| `root` | system | Tylko krok 1. Później używaj sudo |
-| `vpnadmin` | Ty, w kroku 1 | Logowanie przez SSH i polecenia przez `sudo` |
-| `vpn-svc` | instalator | Proces OpenVPN. Nie czyta haseł, sekretów TOTP, bazy ani kluczy |
-| `vpn-auth` | instalator | Usługa sprawdzająca logowanie, `vpnctl-authd`. Nie czyta bazy ani kluczy |
+| Konto | Gdzie | Kto je tworzy | Do czego służy |
+|---|---|---|---|
+| `root` | SERWER, MASZYNA CA | system | Tylko krok 1. Później na serwerze używaj sudo |
+| `vpnadmin` | SERWER | Ty, w kroku 1 | Logowanie przez SSH i polecenia przez `sudo` |
+| `vpnca` | MASZYNA CA | Ty, w kroku 1 | Klucz CA i podpisy. Bez sudo |
+| `vpn-svc` | SERWER | instalator | Proces OpenVPN. Nie czyta haseł, sekretów TOTP, bazy ani kluczy |
+| `vpn-auth` | SERWER | instalator | Usługa sprawdzająca logowanie, `vpnctl-authd`. Nie czyta bazy ani kluczy |
 
-Konta `vpn-svc` i `vpn-auth` nie mają hasła, katalogu domowego ani powłoki. Nikt się na nie nie loguje i nie używa się ich ręcznie. Użytkownicy VPN nie mają kont w systemie Linux, istnieją tylko w bazie vpnctl.
+Konta `vpn-svc` i `vpn-auth` nie mają hasła, katalogu domowego ani powłoki. Nikt się na nie nie loguje. Użytkownicy VPN nie mają kont w systemie Linux, istnieją tylko w bazie vpnctl.
 
 W poleceniach zamień `vpn.twojafirma.pl` na adres swojego serwera.
 
-## 1. Konto administratora
+## 1. Konta
 
-Jeśli masz już własne konto z sudo, pomiń ten krok i używaj go zamiast `vpnadmin`. Polecenie `adduser` zapyta o hasło.
+Jeśli masz już własne konto z sudo na serwerze, używaj go zamiast `vpnadmin`. Polecenie `adduser` zapyta o hasło.
 
 **SERWER, root**
 
@@ -48,19 +61,37 @@ usermod -aG sudo vpnadmin
 
 Od teraz loguj się jako `vpnadmin`. Zanim zamkniesz sesję roota, sprawdź w drugim oknie, że logowanie i `sudo` działają.
 
+**MASZYNA CA, root** (wariant osobny)
+
+```bash
+apt update
+apt install -y adduser openssl python3 openssh-client
+adduser vpnca
+```
+
+Dalej pracuj na niej jako `vpnca`. Zaszyfruj jej dysk, nie instaluj na niej serwera SSH i wyłączaj ją, gdy nie podpisujesz.
+
 ## 2. Pakiety i czas
 
 **SERWER, administrator**
 
 ```bash
 sudo apt update
-sudo apt install -y openvpn easy-rsa openssl python3 libpam-google-authenticator qrencode
+sudo apt install -y openvpn openssl python3 libpam-google-authenticator qrencode
 timedatectl
 ```
 
-W wyniku `timedatectl` ma być `System clock synchronized: yes`. Kody TOTP zależą od czasu, więc przy złym zegarze logowanie nie zadziała.
+W wyniku `timedatectl` ma być `System clock synchronized: yes`. Od czasu zależą kody TOTP. W wariancie osobnym sprawdź też zegar maszyny CA: różnica kilku minut powoduje odrzucenie certyfikatów.
 
-## 3. Paczka wydania
+## 3. Podpisana paczka wydania
+
+Klucz podpisu tworzysz raz. Polecenie zapyta o hasło. Klucz zostaje w `~/.config/vpnctl-release`, poza repozytorium. Zrób jego kopię.
+
+**KOMPUTER ADMINA, zwykły użytkownik** (w katalogu projektu)
+
+```bash
+make release-key
+```
 
 **KOMPUTER ADMINA, zwykły użytkownik** (w katalogu projektu)
 
@@ -71,54 +102,122 @@ make release
 **KOMPUTER ADMINA, zwykły użytkownik** (w katalogu projektu)
 
 ```bash
-scp dist/vpnctl-0.3.0.tar.gz vpnadmin@vpn.twojafirma.pl:
+scp dist/release.pub dist/vpnctl-0.4.0.tar.gz dist/vpnctl-0.4.0.tar.gz.sig vpnadmin@vpn.twojafirma.pl:
 ```
-
-Na serwerze policz sumę i porównaj ją z tą, którą wypisał `make release`. Muszą być identyczne.
 
 **SERWER, administrator**
 
 ```bash
-sha256sum ~/vpnctl-0.3.0.tar.gz
+sha256sum release.pub
+openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in vpnctl-0.4.0.tar.gz -sigfile vpnctl-0.4.0.tar.gz.sig
 ```
 
-Rozpakuj paczkę do katalogu roota. Dzięki temu nikt poza rootem nie zmieni plików, które uruchomi instalator.
+Suma `release.pub` musi być identyczna z tą, którą wypisał `make release`. Drugie polecenie ma wypisać `Signature Verified Successfully`. Dopiero wtedy rozpakuj paczkę do katalogu roota, żeby nikt poza rootem nie zmienił plików instalatora.
 
 **SERWER, administrator**
 
 ```bash
-sudo tar -C /root --no-same-owner -xzf ~/vpnctl-0.3.0.tar.gz
-rm ~/vpnctl-0.3.0.tar.gz
+sudo tar -C /root --no-same-owner -xzf vpnctl-0.4.0.tar.gz
 ```
+
+Maszyna CA pobiera te same pliki z serwera. Tu też porównaj sumę i wynik sprawdzenia podpisu, zanim rozpakujesz.
+
+**MASZYNA CA, vpnca** (wariant osobny)
+
+```bash
+scp vpnadmin@vpn.twojafirma.pl:release.pub vpnadmin@vpn.twojafirma.pl:vpnctl-0.4.0.tar.gz vpnadmin@vpn.twojafirma.pl:vpnctl-0.4.0.tar.gz.sig .
+sha256sum release.pub
+openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in vpnctl-0.4.0.tar.gz -sigfile vpnctl-0.4.0.tar.gz.sig
+```
+
+**MASZYNA CA, vpnca** (wariant osobny)
+
+```bash
+tar -xzf vpnctl-0.4.0.tar.gz
+```
+
+Maszyna CA łączy się tylko wychodząco. Jeśli ma być całkiem bez sieci, przenoś wszystkie pliki na nośniku USB, polecenia pozostają takie same.
 
 ## 4. Instalacja
 
-Ustal cztery rzeczy:
+Ustal:
 
 - `--remote`: publiczny adres lub nazwa serwera. Trafia do każdego profilu, więc późniejsza zmiana wymaga wydania nowych profili.
 - `--port`: port UDP, domyślnie 1194. Dotyczy go ta sama uwaga.
 - `--subnet`: podsieć VPN, domyślnie `10.203.47.0/24`. Nie może pokrywać się z siecią firmy ani typowymi sieciami domowymi, np. `192.168.0.0/24` i `192.168.1.0/24`.
-- `--route`: sieć firmowa dostępna przez VPN, np. `--route 192.168.10.0/24`. Opcjonalne, można powtórzyć. Zobacz krok 8.
+- `--route`: sieć firmowa dostępna przez VPN, np. `--route 192.168.10.0/24`. Opcjonalne, można powtórzyć. Zobacz krok 9.
 
-Najpierw kontrola, która niczego nie zmienia:
+Najpierw kontrola, która niczego nie zmienia. Ma wypisać `OK     Można instalować.`
 
-**SERWER, administrator**
-
-```bash
-sudo python3 -I /root/vpnctl-0.3.0/install.py check --remote vpn.twojafirma.pl --local-ca
-```
-
-Gdy wypisze `OK     Można instalować.`:
-
-**SERWER, administrator**
+**SERWER, administrator** (wariant osobny)
 
 ```bash
-sudo python3 -I /root/vpnctl-0.3.0/install.py install --remote vpn.twojafirma.pl --local-ca
+sudo python3 -I /root/vpnctl-0.4.0/install.py check --remote vpn.twojafirma.pl --ca separate --release-key release.pub
 ```
 
-Instalator tworzy konta usług, program, konfigurację, **nową CA** i klucze serwera, a potem uruchamia usługi i włącza je przy starcie systemu. Na końcu wszystkie wiersze powinny zaczynać się od `OK`. Kluczy z laboratorium nigdy tu nie przenoś.
+**SERWER, administrator** (wariant osobny)
 
-## 5. Zapora
+```bash
+sudo python3 -I /root/vpnctl-0.4.0/install.py install --remote vpn.twojafirma.pl --ca separate --release-key release.pub
+```
+
+W wariancie lokalnym instalator zapyta o nowe hasło CA, co najmniej 14 znaków. Zapisz je w menedżerze haseł, nie na serwerze. Bez niego nie dodasz urządzenia.
+
+**SERWER, administrator** (wariant lokalny)
+
+```bash
+sudo python3 -I /root/vpnctl-0.4.0/install.py check --remote vpn.twojafirma.pl --ca local --release-key release.pub
+```
+
+**SERWER, administrator** (wariant lokalny)
+
+```bash
+sudo python3 -I /root/vpnctl-0.4.0/install.py install --remote vpn.twojafirma.pl --ca local --release-key release.pub
+```
+
+Instalator tworzy konta usług, program, konfigurację i klucze serwera, a usługi włącza przy starcie systemu. W wariancie lokalnym wszystkie wiersze na końcu mają zaczynać się od `OK`. W osobnym serwer czeka jeszcze na certyfikat z kroku 5.
+
+## 5. CA na osobnej maszynie
+
+Ten krok pomiń w wariancie lokalnym.
+
+Utwórz CA. Hasło ma co najmniej 14 znaków. Bez niego i bez kopii katalogu `~/vpnctl-ca` nie wydasz już żadnego certyfikatu.
+
+**MASZYNA CA, vpnca** (wariant osobny)
+
+```bash
+vpnctl-0.4.0/vpnctl-ca init
+```
+
+Przygotuj żądanie. Nie zawiera sekretów.
+
+**SERWER, administrator** (wariant osobny)
+
+```bash
+sudo vpnctl ca export > zadanie.json
+```
+
+Podpisz je. Program pokaże listę, sprawdź ją przed potwierdzeniem. `--allow-server` podaj tylko tutaj i przy wymianie certyfikatu serwera.
+
+**MASZYNA CA, vpnca** (wariant osobny)
+
+```bash
+scp vpnadmin@vpn.twojafirma.pl:zadanie.json .
+vpnctl-0.4.0/vpnctl-ca sign zadanie.json --out odpowiedz.json --allow-server
+scp odpowiedz.json vpnadmin@vpn.twojafirma.pl:
+rm zadanie.json odpowiedz.json
+```
+
+Pierwszy import pokaże odcisk CA. Porównaj go z ekranem maszyny CA, wszystkie znaki.
+
+**SERWER, administrator** (wariant osobny)
+
+```bash
+sudo vpnctl ca import odpowiedz.json
+sudo vpnctl doctor
+```
+
+## 6. Zapora
 
 **Nie odetnij sobie SSH.** Najpierw dopuść SSH, dopiero potem włącz zaporę. Nie zamykaj bieżącej sesji, dopóki nie zalogujesz się w drugim oknie. Jeśli SSH działa na innym porcie niż 22, zamień `22/tcp` na właściwy.
 
@@ -136,14 +235,26 @@ sudo ufw status
 
 Serwer za routerem wymaga też przekierowania portu UDP 1194 na routerze. U dostawcy chmury otwórz ten port w jego zaporze.
 
-## 6. Kontrola uprawnień
+## 7. Kontrola uprawnień
 
 **SERWER, administrator**
 
 ```bash
 sudo vpnctl doctor
 sudo vpnctl audit
-sudo stat -c '%U:%G %a %n' /etc/vpnctl /etc/vpnctl/vpnctl.conf /etc/openvpn/server/vpnctl.conf /etc/openvpn/private /etc/openvpn/private/server.key /etc/openvpn/private/tc2-server.key /etc/openvpn/certificates /etc/openvpn/certificates/crl.pem /etc/openvpn/ccd /etc/openvpn/vpnctl-policy /etc/openvpn/vpnctl-policy/devices /etc/openvpn/vpnctl-policy/users /etc/openvpn/vpnctl-policy/settings.json /var/lib/vpnctl /var/lib/vpnctl/vpnctl.db /var/lib/vpnctl/ca /var/lib/vpnctl/ca/private/ca.key /var/lib/vpn-auth /var/lib/vpn-auth/passwords /var/lib/vpn-auth/totp /run/vpnctl/export /opt/vpnctl/lib /usr/local/sbin/vpnctl
+sudo stat -c '%U:%G %a %n' /etc/vpnctl /etc/vpnctl/vpnctl.conf /etc/vpnctl/release.pub /etc/openvpn/server/vpnctl.conf /etc/openvpn/private /etc/openvpn/private/server.key /etc/openvpn/private/tc2-server.key /etc/openvpn/certificates /etc/openvpn/certificates/crl.pem /etc/openvpn/ccd /etc/openvpn/vpnctl-policy /etc/openvpn/vpnctl-policy/devices /etc/openvpn/vpnctl-policy/users /etc/openvpn/vpnctl-policy/settings.json /var/lib/vpnctl /var/lib/vpnctl/vpnctl.db /var/lib/vpnctl/pending /var/lib/vpn-auth /var/lib/vpn-auth/passwords /var/lib/vpn-auth/totp /run/vpnctl/export /run/vpnctl-monitor /run/vpnctl-monitor/status.json /opt/vpnctl/releases /usr/local/sbin/vpnctl
+```
+
+**SERWER, administrator** (wariant lokalny)
+
+```bash
+sudo stat -c '%U:%G %a %n' /var/lib/vpnctl/ca /var/lib/vpnctl/ca/ca.key
+```
+
+**MASZYNA CA, vpnca** (wariant osobny)
+
+```bash
+stat -c '%U:%G %a %n' /home/vpnca/vpnctl-ca /home/vpnca/vpnctl-ca/ca.key
 ```
 
 Porównaj wynik z tabelą:
@@ -152,6 +263,7 @@ Porównaj wynik z tabelą:
 |---|---|---|---|
 | `/etc/vpnctl` | root:root | 700 | Ustawienia |
 | `/etc/vpnctl/vpnctl.conf` | root:root | 600 | Jedyny plik ustawień do ręcznej zmiany |
+| `/etc/vpnctl/release.pub` | root:root | 644 | Klucz do sprawdzania podpisu aktualizacji |
 | `/etc/openvpn/server/vpnctl.conf` | root:root | 600 | Konfiguracja OpenVPN, generowana |
 | `/etc/openvpn/private` | root:root | 700 | Klucze serwera |
 | `/etc/openvpn/private/server.key` | root:root | 600 | Klucz TLS serwera |
@@ -165,45 +277,100 @@ Porównaj wynik z tabelą:
 | `/etc/openvpn/vpnctl-policy/settings.json` | root:vpn-auth | 640 | Ważność logowania |
 | `/var/lib/vpnctl` | root:root | 700 | Dane vpnctl |
 | `/var/lib/vpnctl/vpnctl.db` | root:root | 600 | Baza użytkowników, adresów i historii |
-| `/var/lib/vpnctl/ca` | root:root | 700 | CA |
-| `/var/lib/vpnctl/ca/private/ca.key` | root:root | 600 | **Klucz CA, najważniejszy sekret** |
+| `/var/lib/vpnctl/pending` | root:root | 700 | Klucze i TOTP czekające na podpis lub potwierdzenie |
 | `/var/lib/vpn-auth` | root:vpn-auth | 750 | Dane logowania |
 | `/var/lib/vpn-auth/passwords` | root:vpn-auth | 750 | Skróty haseł |
 | `/var/lib/vpn-auth/totp` | vpn-auth:vpn-auth | 700 | Sekrety TOTP |
-| `/run/vpnctl/export` | root:root | 700 | Nowe profile, usuwane po 30 minutach |
-| `/opt/vpnctl/lib` | root:root | 755 | Program |
+| `/run/vpnctl/export` | root:root | 700 | Nowe profile i pliki TOTP, usuwane po 30 minutach |
+| `/run/vpnctl-monitor` | root:vpnctl-monitor | 750 | Wynik kontroli stanu |
+| `/run/vpnctl-monitor/status.json` | root:vpnctl-monitor | 640 | Wynik dla monitoringu, bez sekretów |
+| `/opt/vpnctl/releases` | root:root | 755 | Program, obecna i poprzednia wersja |
 | `/usr/local/sbin/vpnctl` | root:root | 755 | Polecenie |
+| `/var/lib/vpnctl/ca` | root:root | 700 | CA, wariant lokalny |
+| `/var/lib/vpnctl/ca/ca.key` | root:root | 600 | **Klucz CA, zaszyfrowany**, wariant lokalny |
+| `/home/vpnca/vpnctl-ca` | vpnca:vpnca | 700 | CA na maszynie CA, wariant osobny |
+| `/home/vpnca/vpnctl-ca/ca.key` | vpnca:vpnca | 600 | **Klucz CA, zaszyfrowany**, wariant osobny |
 
-## 7. Pierwszy użytkownik
+## 8. Pierwsi użytkownicy
 
-Polecenie zapyta o hasło VPN i pokaże kod QR do aplikacji uwierzytelniającej. Użytkownik wpisuje hasło i skanuje kod osobiście. Kod QR jest pokazywany tylko raz. Nie rób mu zdjęć i nie wysyłaj go.
+Metody logowania: `cert`, `cert-pass`, `cert-totp` i `cert-pass-totp`. Przy `cert` sam plik profilu daje pełny dostęp, więc używaj jej tylko dla urządzeń bez obsługi, np. sond. Wszystko z tego kroku można też zrobić w menu: `sudo vpnctl menu`.
+
+### Osoba na miejscu
+
+Polecenie zapyta o hasło VPN i pokaże kod QR. Użytkownik sam wpisuje hasło i skanuje kod. W wariancie lokalnym padnie też pytanie o hasło CA.
 
 **SERWER, administrator**
 
 ```bash
 sudo vpnctl add anna --device laptop --auth cert-pass-totp
-sudo vpnctl list
 ```
 
-To samo można zrobić w menu: `sudo vpnctl menu`. Pozostałe metody to `cert`, `cert-pass` i `cert-totp`. Przy `cert` sam plik profilu daje pełny dostęp, więc używaj jej tylko dla urządzeń bez obsługi, np. sond.
+### Osoba zdalna
 
-Profil leży w katalogu roota. Skopiuj go na swoje konto tylko na czas przekazania:
+Kod QR trafia do osobnego pliku. Do czasu potwierdzenia logowanie jest zablokowane.
 
 **SERWER, administrator**
 
 ```bash
-sudo install -m 600 -o "$USER" -g "$(id -gn)" /run/vpnctl/export/anna-laptop.ovpn ~/
+sudo vpnctl add piotr --device laptop --auth cert-pass-totp --totp-file png
+sudo install -m 600 -o "$USER" -g "$(id -gn)" /run/vpnctl/export/piotr-totp.png ~/
+```
+
+### Podpis
+
+W wariancie osobnym profile powstają po podpisie. Tak samo podpisujesz każdą późniejszą zmianę. W wariancie lokalnym profile są już gotowe.
+
+**SERWER, administrator** (wariant osobny)
+
+```bash
+sudo vpnctl ca export > zadanie.json
+```
+
+**MASZYNA CA, vpnca** (wariant osobny)
+
+```bash
+scp vpnadmin@vpn.twojafirma.pl:zadanie.json .
+vpnctl-0.4.0/vpnctl-ca sign zadanie.json --out odpowiedz.json
+scp odpowiedz.json vpnadmin@vpn.twojafirma.pl:
+rm zadanie.json odpowiedz.json
+```
+
+**SERWER, administrator** (wariant osobny)
+
+```bash
+sudo vpnctl ca import odpowiedz.json
+rm zadanie.json odpowiedz.json
+```
+
+### Przekazanie profilu
+
+Profile leżą w katalogu roota i znikają po 30 minutach. Skopiuj je na swoje konto tylko na czas przekazania:
+
+**SERWER, administrator**
+
+```bash
+sudo install -m 600 -o "$USER" -g "$(id -gn)" /run/vpnctl/export/anna-laptop.ovpn /run/vpnctl/export/piotr-laptop.ovpn ~/
 ```
 
 **KOMPUTER ADMINA, zwykły użytkownik**
 
 ```bash
 umask 077
-scp vpnadmin@vpn.twojafirma.pl:anna-laptop.ovpn .
-ssh vpnadmin@vpn.twojafirma.pl rm anna-laptop.ovpn
+scp vpnadmin@vpn.twojafirma.pl:anna-laptop.ovpn vpnadmin@vpn.twojafirma.pl:piotr-laptop.ovpn vpnadmin@vpn.twojafirma.pl:piotr-totp.png .
+ssh vpnadmin@vpn.twojafirma.pl rm anna-laptop.ovpn piotr-laptop.ovpn piotr-totp.png
 ```
 
-Przekaż plik użytkownikowi do ręki na nośniku albo szyfrowanym kanałem. Hasła nigdy nie wysyłaj tym samym kanałem. Potem usuń plik ze swojego komputera. Gdy profil zginie lub trafi w obce ręce, wydaj nowy: `sudo vpnctl rekey anna-laptop`. Stary od razu przestanie działać.
+**Użyj trzech różnych dróg:** profil np. szyfrowanym udziałem, kod QR szyfrowanym komunikatorem, hasło przez telefon. Kto przechwyci jedną, nie zaloguje się. Potem usuń pliki ze swojego komputera.
+
+Gdy osoba zdalna zeskanuje kod, poproś ją przez telefon o aktualne 6 cyfr i podaj je w ciągu 2 minut:
+
+**SERWER, administrator**
+
+```bash
+sudo vpnctl mfa confirm piotr
+```
+
+### Połączenie
 
 **KLIENT, administrator**
 
@@ -227,7 +394,18 @@ sudo ping -c 3 10.203.47.1
 sudo vpnctl sessions
 ```
 
-## 8. Dostęp do sieci firmowej
+### Późniejsze zmiany
+
+| Sytuacja | Polecenie | Kiedy stary profil przestaje działać |
+|---|---|---|
+| Zgubione lub skradzione urządzenie | `sudo vpnctl rekey anna-laptop --lost` | Od razu, przed podpisem |
+| Planowa wymiana klucza | `sudo vpnctl rekey anna-laptop` | Po imporcie z CA, w wariancie lokalnym od razu |
+| Odejście pracownika | `sudo vpnctl user remove anna` | Od razu |
+| Nowy telefon z TOTP, osoba zdalna | `sudo vpnctl mfa reset anna --file png` | Profil zostaje, logowanie czeka na `mfa confirm` |
+
+W wariancie osobnym po tych zmianach wykonaj podpis. Gdy maszyna CA jest niedostępna, odebranie dostępu i tak działa od razu, a unieważnienie certyfikatu czeka. Pokazuje to `sudo vpnctl ca status`.
+
+## 9. Dostęp do sieci firmowej
 
 Po instalacji klient widzi tylko sam serwer. vpnctl **nie zmienia** zapory, przekazywania pakietów ani NAT. To zadanie administratora sieci. Potrzebne są trzy rzeczy:
 
@@ -235,7 +413,7 @@ Po instalacji klient widzi tylko sam serwer. vpnctl **nie zmienia** zapory, prze
 2. Przekazywanie pakietów na serwerze (`net.ipv4.ip_forward=1`) i reguły zapory. Dopuść konkretne adresy klientów do konkretnych usług, a resztę blokuj. Każde urządzenie ma stały adres, widoczny w `sudo vpnctl list`.
 3. Droga powrotna: trasa do podsieci VPN na routerze firmy albo NAT na serwerze.
 
-Zanim zmienisz zaporę, upewnij się, że reguła SSH zostaje, i trzymaj otwartą drugą sesję. Reguła dla SSH w kroku 5 dopuszcza też klientów VPN. Jeśli nie powinni jej używać, ogranicz ją do swoich adresów.
+Zanim zmienisz zaporę, upewnij się, że reguła SSH zostaje, i trzymaj otwartą drugą sesję. Reguła dla SSH w kroku 6 dopuszcza też klientów VPN. Jeśli nie powinni jej używać, ogranicz ją do swoich adresów.
 
 Zastosowanie zmian z sekcji `[network]` lub `[server]`. Rozłącza wszystkich, klienci połączą się ponownie:
 
@@ -246,7 +424,7 @@ sudo sh -c 'umask 077; vpnctl server-config > /root/vpnctl-server.new && cat /ro
 sudo systemctl restart openvpn-server@vpnctl
 ```
 
-## 9. Test po restarcie
+## 10. Test po restarcie
 
 **SERWER, administrator**
 
@@ -263,11 +441,36 @@ sudo vpnctl doctor
 systemctl list-timers --no-pager 'vpnctl-*'
 ```
 
-Połącz klienta jeszcze raz. Zegar `vpnctl-crl-update` codziennie odświeża CRL, a `vpnctl-export-clean` co 5 minut usuwa stare profile.
+Połącz klienta jeszcze raz.
 
-## 10. Kopia zapasowa
+## 11. Terminy i alarmy
 
-Kopia zawiera klucz CA, sekrety TOTP i skróty haseł. Dlatego jest szyfrowana. Polecenie zapyta o hasło kopii, przechowuj je osobno.
+**Nowa lista CRL co najmniej raz na 3 miesiące.** Lista mówi serwerowi, które certyfikaty są unieważnione. Jest ważna 180 dni i odnawia się przy każdym podpisie. Po terminie serwer odrzuci wszystkie nowe połączenia. Nic nie podpisuje jej samo, bo wymagałoby to zapisania hasła CA na serwerze.
+
+W wariancie osobnym wykonaj podpis z kroku 8, nawet gdy nie ma zmian. W lokalnym:
+
+**SERWER, administrator** (wariant lokalny)
+
+```bash
+sudo vpnctl ca sign
+```
+
+Co 15 minut serwer sprawdza terminy i usługi. Ostrzeżenie o CRL i certyfikacie serwera pojawia się 30 dni przed końcem, o CA 180 dni, o certyfikatach użytkowników 7 dni. Widać je przy każdym poleceniu `vpnctl` i tutaj:
+
+**SERWER, administrator**
+
+```bash
+sudo vpnctl monitor
+systemctl --failed --no-pager
+```
+
+Nikt nie dostanie wiadomości sam z siebie. Podłącz plik `/run/vpnctl-monitor/status.json` do swojego monitoringu: dodaj jego konto do grupy `vpnctl-monitor` i sprawdzaj pole `ok` oraz wiek `generated_at`. Bez monitoringu zaglądaj na serwer raz w tygodniu.
+
+Certyfikat serwera jest ważny 825 dni. Nowy wydaje `sudo vpnctl ca renew-server`, potem podpis z `--allow-server` w wariancie osobnym i restart OpenVPN.
+
+## 12. Kopia zapasowa
+
+Kopia serwera zawiera sekrety TOTP i skróty haseł, a w wariancie lokalnym także zaszyfrowany klucz CA. Polecenie zapyta o hasło kopii, przechowuj je osobno.
 
 **SERWER, administrator**
 
@@ -285,6 +488,14 @@ scp vpnadmin@vpn.twojafirma.pl:vpnctl-kopia.enc .
 sha256sum vpnctl-kopia.enc
 ```
 
+Kopię CA zrób na nośnik, który trzymasz osobno:
+
+**MASZYNA CA, vpnca** (wariant osobny)
+
+```bash
+tar -czf - vpnctl-ca | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -out vpnctl-ca-kopia.enc
+```
+
 Kopię rób po każdej zmianie użytkowników i trzymaj poza serwerem.
 
 ### Odtworzenie
@@ -294,40 +505,64 @@ Kopię rób po każdej zmianie użytkowników i trzymaj poza serwerem.
 **SERWER, administrator**
 
 ```bash
-sudo systemctl stop openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-crl-update.timer vpnctl-export-clean.timer
+sudo systemctl stop openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-monitor.timer vpnctl-export-clean.timer
 sudo mkdir -m 700 /root/vpnctl-przed-odtworzeniem
 sudo mkdir /root/vpnctl-przed-odtworzeniem/etc /root/vpnctl-przed-odtworzeniem/openvpn /root/vpnctl-przed-odtworzeniem/lib
 sudo mv /etc/vpnctl /root/vpnctl-przed-odtworzeniem/etc/
 sudo mv /etc/openvpn/ccd /etc/openvpn/certificates /etc/openvpn/private /etc/openvpn/vpnctl-policy /root/vpnctl-przed-odtworzeniem/openvpn/
 sudo mv /var/lib/vpnctl /var/lib/vpn-auth /root/vpnctl-przed-odtworzeniem/lib/
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in ~/vpnctl-kopia.enc | sudo tar -C / -xpzf -
-sudo systemctl start vpnctl-authd.socket vpnctl-crl-update.timer vpnctl-export-clean.timer openvpn-server@vpnctl
-sudo vpnctl crl update
+sudo systemctl start vpnctl-authd.socket vpnctl-monitor.timer vpnctl-export-clean.timer openvpn-server@vpnctl
 sudo vpnctl audit
 ```
 
-## 11. Aktualizacja i cofnięcie
+Na koniec odśwież CRL jak w kroku 11.
 
-Zrób kopię zapasową, przenieś nową paczkę jak w kroku 3 i uruchom jej instalator bez dodatkowych opcji:
+## 13. Aktualizacja i wycofanie
+
+Zrób kopię zapasową. Zbuduj nową paczkę (`make release`) i prześlij ją z podpisem na serwer. Klucza publicznego już nie przesyłaj. Podpis sprawdza zainstalowany program, więc paczki nie rozpakowuj. W poleceniu podaj numer nowej wersji zamiast `NOWA`:
 
 **SERWER, administrator**
 
 ```bash
-sudo python3 -I /root/vpnctl-0.3.0/install.py install
+sudo /opt/vpnctl/current/install.py upgrade vpnctl-NOWA.tar.gz
 sudo vpnctl audit
 ```
 
-Instalator wymienia program, a ustawienia, CA i użytkowników zostawia. Trwające połączenia działają dalej, ale osoby z hasłem lub TOTP zalogują się ponownie przy najbliższej renegocjacji, czyli w ciągu godziny.
+Użytkownicy, blokady i ustawienia zostają. Trwające połączenia działają dalej. Jeśli zmieniła się usługa logowania, osoby z hasłem lub TOTP zalogują się ponownie w ciągu godziny. Gdy nowa wersja nie działa, program sam wraca do poprzedniej.
 
-Powrót do poprzedniej wersji to uruchomienie instalatora z poprzedniej paczki. Jeśli nowsza wersja zmieniła format danych, odtwórz też kopię zapasową.
-
-## 12. Wyłączenie VPN
-
-To polecenie od razu rozłącza wszystkich i wyłącza usługi. Danych nie usuwa. Ponowne włączenie: instalator z kroku 11.
+Ręczny powrót do poprzedniej wersji:
 
 **SERWER, administrator**
 
 ```bash
-sudo systemctl disable --now openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-crl-update.timer vpnctl-export-clean.timer
+sudo /opt/vpnctl/current/install.py rollback
+sudo vpnctl audit
+```
+
+Wycofanie zmienia tylko program. Blokady i unieważnienia założone po aktualizacji zostają. Jeśli nowa wersja zmieniła format bazy, wycofanie odmówi i niczego nie zmieni.
+
+W wariancie osobnym nową paczkę rozpakuj też na maszynie CA, po sprawdzeniu podpisu jak w kroku 3. Katalog `~/vpnctl-ca` zostaje bez zmian.
+
+## 14. Przejście z CA lokalnej na osobną
+
+Klucz lokalnej CA był na serwerze, więc nie wolno go przenieść. Powstaje nowa CA, a **każdy użytkownik dostaje nowy profil, hasło i kod TOTP**. Zaplanuj przerwę.
+
+1. Zapisz listę urządzeń i adresów: `sudo vpnctl list`. Zrób kopię zapasową z kroku 12.
+2. Zatrzymaj usługi i przenieś dane tak jak w „Odtworzeniu”, ale bez rozpakowania kopii i bez ponownego startu.
+3. Przygotuj maszynę CA i zainstaluj vpnctl od kroku 3 z `--ca separate`.
+4. Dodaj urządzenia z dotychczasowymi adresami, np. `sudo vpnctl add anna --device laptop --auth cert-pass-totp --ip 10.203.47.10`. Potem podpis i przekazanie z kroku 8.
+5. Gdy wszyscy działają, usuń stary klucz: `sudo rm -r /root/vpnctl-przed-odtworzeniem` oraz stare kopie zapasowe.
+
+Stare profile przestają działać w chwili instalacji nowej CA.
+
+## 15. Wyłączenie VPN
+
+To polecenie od razu rozłącza wszystkich i wyłącza usługi. Danych nie usuwa. Ponowne włączenie: `sudo /opt/vpnctl/current/install.py install` i reguła zapory z kroku 6.
+
+**SERWER, administrator**
+
+```bash
+sudo systemctl disable --now openvpn-server@vpnctl vpnctl-authd.socket vpnctl-authd.service vpnctl-monitor.timer vpnctl-export-clean.timer
 sudo ufw delete allow 1194/udp
 ```

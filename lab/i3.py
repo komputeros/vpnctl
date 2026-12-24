@@ -28,7 +28,7 @@ CA = "/home/vpnca/vpnctl"
 
 
 def releases(tmp):
-    """Pięć podpisanych paczek: bieżąca, dwie dobre, zepsuta i z nowym formatem bazy."""
+    """Cztery podpisane paczki: bieżąca, dobra, zepsuta i z nowym formatem bazy."""
     env = os.environ | {"VPNCTL_RELEASE_DIR": f"{tmp}/key", "VPNCTL_RELEASE_PASS": f"{tmp}/pass"}
     Path(tmp, "pass").write_text("hasło klucza wydań\n")
     src = Path(tmp, "src")
@@ -114,6 +114,7 @@ def setup():
     parallel(lab.packages, (*BASE, "ca"))
     drive = {"/usr/local/sbin/ptydrive": ((REPO / "lab/ptydrive.py").read_text(), "root", "root", 0o755)}
     lab.sh("srv", "set -e\n" + OLD)
+    lab.sh("srv", "rm -f /root/*.key /root/*.tgz /root/*.sig /root/*.json")
     lab.push("srv", drive), lab.push("ca", drive)
     for r in ("c1", "c2"):
         lab.push(r, {"/usr/local/sbin/labclient": ((REPO / "lab/labclient.py").read_text(), "root", "root", 0o755)})

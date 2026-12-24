@@ -20,6 +20,6 @@ lab-token:      ; python3 lab/i2.py $(ARG) --part token
 lab-try:        ; python3 lab/try.py prepare $(ARG)
 lab-menu:       ; @python3 lab/try.py menu $(ARG)
 lab-connect:    ; @python3 lab/try.py connect $(ARG) --cn $(CN)
-lab-guide:      ; python3 lab/guide.py --image $(IMAGE)
+lab-guide:      ; python3 lab/guide.py --image $(IMAGE) --ca $(or $(CA),separate)
 lab-stop:       ; python3 lab/lab.py stop $(ARG)
 lab-destroy:    ; python3 lab/lab.py destroy --id $(ID)

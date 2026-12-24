@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Próba docs/WDROZENIE.md: wykonuje bloki poleceń z dokumentu na czystych kontenerach, z podanych w nim kont.
 
-Kontener srv udaje SERWER, a c1 KOMPUTER ADMINA i KLIENTA. Przygotowanie poza instrukcją: serwer SSH na srv
-oraz zwykłe konto i sudo na c1. Każdy blok działa na prawdziwym terminalu, a pytania dostają odpowiedzi jak od człowieka.
+Kontener srv udaje SERWER, ca MASZYNĘ CA, a c1 KOMPUTER ADMINA i KLIENTA. Przygotowanie poza instrukcją: serwer SSH
+na srv, zwykłe konto i sudo na c1, adres serwera w /etc/hosts. Wydania buduje host z tymczasowego klonu, testowym kluczem. Każdy blok działa na prawdziwym terminalu, a pytania dostają odpowiedzi jak od człowieka.
 """
 import argparse
 import os
@@ -13,18 +13,24 @@ import select
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 from authlab import totp
-from vpnlab import REPO, Lab, LabError, parallel
+from vpnlab import REPO, Lab, LabError, parallel, run
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--image", required=True)
+ap.add_argument("--ca", choices=("separate", "local"), required=True, help="wariant instrukcji")
 a = ap.parse_args()
 DOC = (REPO / "docs/WDROZENIE.md").read_text()
-STEP = re.compile(r"\*\*(SERWER|KOMPUTER ADMINA|KLIENT), (root|administrator|zwykły użytkownik)\*\*([^\n]*)\n\n```bash\n(.*?)```", re.S)
-SUDO_PW, VPN_PW, COPY_PW = (secrets.token_urlsafe(12) for _ in range(3))
+STEP = re.compile(r"\*\*(SERWER|MASZYNA CA|KOMPUTER ADMINA|KLIENT), (root|administrator|zwykły użytkownik|vpnca)\*\*([^\n]*)\n\n```bash\n(.*?)```", re.S)
+SUDO_PW, VPN_PW, COPY_PW, CA_PW = (secrets.token_urlsafe(12) for _ in range(4))
+VERSION = re.search(r'__version__ = "(.+)"', (REPO / "src/vpnctl/__init__.py").read_text())[1]
+NEXT = f"{VERSION.rsplit('.', 1)[0]}.{int(VERSION.rsplit('.', 1)[1]) + 1}"
+OTHER = {"separate": "wariant lokalny", "local": "wariant osobny"}[a.ca]
 HOST = "vpn.twojafirma.pl"
 state = {"secret": None, "used": set()}
 results = []
@@ -45,7 +51,7 @@ class Term:
 
     def __init__(self, lab, role, user, script):
         shell = ["sh", "-c", script] if user == "root" else ["su", "-P", "-", user, "-c", script]
-        self.out, self.pos = "", 0
+        self.out, self.pos, self.lab = "", 0, lab
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.execvp("lxc", ["lxc", "exec", f"local:{lab.name(role)}", "-t", "--", *shell])
@@ -53,10 +59,20 @@ class Term:
     def answer(self, q):
         rules = ((r"\[sudo\].*: ?$|'s password: ?$", lambda: SUDO_PW), (r"New password: ?$|Retype new password: ?$", lambda: SUDO_PW),
                  (r"(Full Name|Room Number|Work Phone|Home Phone|Other) \[\]: ?$", lambda: ""), (r"correct\? \[Y/n\] ?$", lambda: "Y"),
-                 (r"\(yes/no.*\)\? ?$", lambda: "yes"), (r"hasło VPN.*: ?$|Powtórz hasło: ?$", lambda: VPN_PW),
+                 (r"\(yes/no.*\)\? ?$", lambda: "yes"), (r"asło CA.*: ?$", lambda: CA_PW), (r"\[t/N\] ?$", self.agree), (r"Kod, który użytkownik.*: ?$", self.scan), (r"hasło VPN.*: ?$|Powtórz hasło: ?$", lambda: VPN_PW),
                  (r"Kod z aplikacji.*: ?$", self.enroll), (r"(encryption|decryption) password: ?$", lambda: COPY_PW),
                  (r"Enter Auth Username: ?$", lambda: "anna"), (r"Enter Auth Password: ?$", lambda: VPN_PW), (r"CHALLENGE: Kod TOTP.*$", code))
         return next((f() for rx, f in rules if re.search(rx, q)), None)
+
+    def agree(self):
+        fp = re.findall(r"^\s+((?:[0-9a-f]{4} ){15}[0-9a-f]{4})\s*$", self.out, re.M)
+        assert not fp or fp[-1] == state["fp"], "odcisk CA na serwerze inny niż na maszynie CA"
+        return "t"
+
+    def scan(self):
+        """Osoba zdalna skanuje QR z pliku, który dostała."""
+        uri = self.lab.out("c1", "zbarimg -q --raw /home/pracownik/piotr-totp.png")
+        return totp(re.search(r"secret=([A-Z2-7]{32})", uri)[1], int(time.time()) // 30)
 
     def enroll(self):
         state.update(secret=re.findall(r"Klucz: ([A-Z2-7]{32})", self.out)[-1], used=set())
@@ -101,29 +117,47 @@ def main():
     lab = Lab.create(a.image).exclusive()
     print(f"lab {lab.id} ({a.image})", flush=True)
     lab.launch("srv")
-    lab.launch("c1")
+    parallel(lab.launch, ("c1", "ca") if a.ca == "separate" else ("c1",))
     srv = lab.ip("srv")
     prep = "command -v cloud-init >/dev/null && cloud-init status --wait >/dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get -q update >/dev/null && apt-get -qy install "
     parallel(lambda x: lab.sh(x[0], x[1], timeout=300), (
         ("srv", prep + "openssh-server >/dev/null; mkdir -p /etc/ssh/sshd_config.d; echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/00-lab.conf; systemctl restart ssh"),
-        ("c1", "set -e; " + prep + f"openssh-client sudo iputils-ping adduser >/dev/null; adduser --disabled-password --gecos '' pracownik >/dev/null; adduser pracownik sudo >/dev/null; echo 'pracownik ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/lab; chmod 440 /etc/sudoers.d/lab; echo '{srv} {HOST}' >> /etc/hosts")))
-    clean = lab.sh("srv", "dpkg-query -W openvpn easy-rsa; id vpnadmin; id vpn-svc", check=False)
+        ("c1", "set -e; " + prep + f"openssh-client sudo iputils-ping adduser zbar-tools >/dev/null; adduser --disabled-password --gecos '' pracownik >/dev/null; adduser pracownik sudo >/dev/null; echo 'pracownik ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/lab; chmod 440 /etc/sudoers.d/lab; echo '{srv} {HOST}' >> /etc/hosts")))
+    if a.ca == "separate":
+        lab.sh("ca", f"echo '{srv} {HOST}' >> /etc/hosts")
+    clean = lab.sh("srv", "dpkg-query -W openvpn; id vpnadmin; id vpn-svc", check=False)
     say(clean.returncode != 0 and b"openvpn\t" not in clean.stdout, "serwer jest czysty: bez openvpn, kont i vpnctl")
-    steps = [(m[1], m[2], m[4].strip(), DOC[:m.start()].rsplit("\n## ", 1)[1].split("\n")[0]) for m in STEP.finditer(DOC)]
+    steps = [(m[1], m[2], m[4].strip(), DOC[:m.start()].rsplit("\n## ", 1)[1].split("\n")[0], m[3]) for m in STEP.finditer(DOC)]
     assert len(steps) == DOC.count("```bash"), "blok bez podanej maszyny i konta"
+    assert set(re.findall(r"vpnctl-(\d+\.\d+\.\d+)", DOC)) == {VERSION}, "instrukcja podaje inną wersję"
+    steps = [s[:4] for s in steps if OTHER not in s[4]]
+    seen = set()
     client, table = None, dict((p, (o, m)) for p, o, m in re.findall(r"^\| `(/[^`]+)` \| (\S+) \| (\d+) \|", DOC, re.M))
     for host, who, text, title in steps:
         name = f"[{host}, {who}] {title}: {text.splitlines()[0][:70]}"
         if text == "make release":
-            p = subprocess.run(["make", "-s", "release"], cwd=REPO, capture_output=True, text=True)
-            state["sum"] = p.stdout.split()[0] if p.returncode == 0 else None
+            p = subprocess.run(["make", "-s", "release"], cwd=SRC, env=ENV, capture_output=True, text=True)
+            state["sum"] = re.search(r"(\w{64})  release.pub", p.stdout)[1] if p.returncode == 0 else None
             lab.sh("c1", "install -d -o pracownik -g pracownik /home/pracownik/dist")
-            for f in (REPO / "dist").glob("vpnctl-0.3.0.tar.gz*"):
+            for f in (SRC / "dist").iterdir():
                 lab.push("c1", {f"/home/pracownik/dist/{f.name}": (f.read_bytes(), "pracownik", "pracownik", 0o644)})
             say(p.returncode == 0, name + " (na hoście)", p.stdout + p.stderr)
             continue
-        role = "srv" if host == "SERWER" else "c1"
-        user = "root" if who == "root" else "vpnadmin" if role == "srv" else "pracownik"
+        if text == "make release-key":
+            p = subprocess.run(["make", "-s", "release-key"], cwd=SRC, env=ENV, capture_output=True, text=True)
+            say(p.returncode == 0, name + " (na hoście)", p.stdout + p.stderr)
+            continue
+        if "NOWA" in text:  # następne wydanie, zbudowane i podpisane tak samo
+            f = SRC / "src/vpnctl/__init__.py"
+            f.write_text(f.read_text().replace(VERSION, NEXT))
+            run(["git", "-c", "user.name=lab", "-c", "user.email=lab@localhost", "-C", SRC, "commit", "-qam", "nowa"])
+            subprocess.run(["make", "-s", "release"], cwd=SRC, env=ENV, check=True, capture_output=True)
+            for x in ("", ".sig"):
+                n = f"vpnctl-{NEXT}.tar.gz{x}"
+                lab.push("srv", {f"/home/vpnadmin/{n}": ((SRC / "dist" / n).read_bytes(), "vpnadmin", "vpnadmin", 0o644)})
+            text = text.replace("NOWA", NEXT)
+        role = {"SERWER": "srv", "MASZYNA CA": "ca"}.get(host, "c1")
+        user = who if who in ("root", "vpnca") else "vpnadmin" if role == "srv" else "pracownik"
         if text == "sudo reboot":
             Term(lab, role, user, text).pump(20)
             time.sleep(4)
@@ -143,12 +177,18 @@ def main():
             continue
         t.pump(420)
         ok, out = t.finish() == 0, t.out
-        if text.startswith("sha256sum ~/vpnctl-0"):
-            ok = ok and state["sum"] in out
+        if "sha256sum release.pub" in text:
+            ok = ok and state["sum"] in out and "Signature Verified Successfully" in out
+        if "vpnctl-ca init" in text and ok:
+            state["fp"] = re.findall(r"^\s+((?:[0-9a-f]{4} ){15}[0-9a-f]{4})\s*$", out, re.M)[-1]
+        if "upgrade vpnctl" in text or "install.py rollback" in text:
+            ok = ok and lab.out("srv", "vpnctl --version").split()[-1] == (NEXT if "upgrade" in text else VERSION)
         if "stat -c" in text:
             got = {x.split(" ", 2)[2]: tuple(x.split(" ", 2)[:2]) for x in out.splitlines() if re.match(r"\S+:\S+ \d+ /", x)}
-            diff = {p: (got.get(p), table[p]) for p in table if got.get(p) != table[p]}
-            ok = ok and not diff and set(got) == set(table)
+            asked = re.findall(r" (/\S+)", text)
+            seen.update(asked)
+            diff = {p: (got.get(p), table.get(p)) for p in asked if got.get(p) != table.get(p)}
+            ok = ok and not diff and set(got) == set(asked)
             out += str(diff)
         if text == "sudo vpnctl sessions":
             ok = ok and "anna-laptop" in out
@@ -160,15 +200,20 @@ def main():
         if text == "sudo vpnctl sessions":
             os.write(client.fd, b"\x03")
             time.sleep(7)
-        if title.startswith("9.") and "doctor" in text:  # „Połącz klienta jeszcze raz”
+        if title.startswith("10.") and "doctor" in text:  # „Połącz klienta jeszcze raz”
             relogin(lab, "klient łączy się po restarcie serwera, przy włączonej zaporze")
             t = Term(lab, "srv", "vpnadmin", "sudo vpnctl add bolek --device sonda --auth cert")
             t.pump(60)
             say(t.finish() == 0, "dodanie użytkownika po restarcie", t.out)
-        if title.startswith("10.") and "sudo mv" in text:
+            hidden = lab.sh("srv", "test -e /var/lib/vpnctl/ca/ca.key", check=False).returncode == 0
+            say(hidden == (a.ca == "local"), "klucz CA jest na serwerze tylko w wariancie lokalnym")
+        if title.startswith("12.") and "sudo mv" in text:
             relogin(lab, "klient łączy się po odtworzeniu kopii")
-        if title.startswith("11."):
-            relogin(lab, "klient łączy się po ponownej instalacji")
+        if title.startswith("13."):
+            relogin(lab, "klient łączy się po " + ("aktualizacji" if "upgrade" in text else "wycofaniu"))
+    other = "/home/vpnca/" if a.ca == "local" else "/var/lib/vpnctl/ca"
+    skip = {p for p in table if p.startswith(other)}
+    say(seen == set(table) - skip, "sprawdzono prawa wszystkich ścieżek z tabeli", str(set(table) - skip ^ seen))
     left = lab.sh("srv", "systemctl is-active openvpn-server@vpnctl vpnctl-authd.socket; ss -lun | grep ':1194'", check=False).stdout.decode()
     say("\nactive" not in "\n" + left and "1194" not in left, "po wyłączeniu nic nie nasłuchuje", left)
     shells = lab.out("srv", "getent passwd vpn-svc vpn-auth; passwd -S vpn-svc; passwd -S vpn-auth")
@@ -196,6 +241,10 @@ def relogin(lab, what):
 
 signal.signal(signal.SIGCHLD, signal.SIG_DFL)
 try:
-    main()
+    with tempfile.TemporaryDirectory(prefix="vpnctl-guide-") as tmp:
+        SRC, ENV = Path(tmp, "src"), os.environ | {"VPNCTL_RELEASE_DIR": f"{tmp}/key", "VPNCTL_RELEASE_PASS": f"{tmp}/pass"}
+        Path(tmp, "pass").write_text(secrets.token_urlsafe(12) + "\n")
+        run(["git", "clone", "-q", REPO, SRC])
+        main()
 except (LabError, AssertionError) as e:
     sys.exit(f"BŁĄD: {e}")
