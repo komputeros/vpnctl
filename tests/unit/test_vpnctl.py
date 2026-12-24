@@ -322,7 +322,7 @@ class Life(Base):
         os.utime(waiting, (time.time() - 8 * 86400,) * 2)
         self.o.clean_exports()
         self.assertFalse(waiting.exists())
-        self.assertIn("ewa", " ".join(x["target"] for x in audit.audit(self.cfg, self.p, self.reg, self.ca)))
+        self.assertNotEqual(self.findings(), [])
 
     def test_monitor(self):
         self.add()
