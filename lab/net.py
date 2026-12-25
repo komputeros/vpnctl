@@ -471,10 +471,8 @@ prof = {}
 with tempfile.TemporaryDirectory(prefix="vpnctl-net-") as tmp:
     rel = {"old": package(tmp, OLD_REV), "mid": package(tmp, MID_REV), "new": package(tmp, "origin/HEAD")}
     pub = Path(tmp, "key/release.pub").read_text()
-    il = I2Lab(lab) if all(lab.exists(r) for r in BASE) else None
-    if il is None:
-        parallel(lab.launch, BASE)
-        il = I2Lab(lab)
+    parallel(lab.launch, BASE)
+    il = I2Lab(lab)
     try:
         setup()
         il.srv = lab.ip("srv")
