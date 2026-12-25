@@ -498,7 +498,7 @@ def token_part():
     at(150)
     lab.sh("c2", f"ip route del blackhole {il.srv}/32")
     for _ in range(60):
-        if len(hd.reasons()) > 1 and server.sessions(lab).get(D[0]):
+        if len(hd.reasons()) > 2 and server.sessions(lab).get(D[0]):  # logowanie, odnowienie przed przerwą i powrót
             break
         time.sleep(1)
     dd = re.findall(rf"reason=(\S+) cn={D[0]} .*session=(\S+)", server.journal(lab, hd.cur, AUTHD))

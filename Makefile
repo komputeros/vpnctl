@@ -3,7 +3,7 @@ IMAGE ?= ubuntu:24.04
 ARG := $(if $(ID),--id $(ID))
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: release release-key test-unit lab-up lab-new lab-status lab-check lab-smoke lab-auth lab-reneg lab-i2 lab-i3 lab-net lab-token lab-guide lab-try lab-menu lab-connect lab-stop lab-destroy
+.PHONY: release release-key test-unit lab-up lab-new lab-status lab-check lab-smoke lab-auth lab-reneg lab-i2 lab-i3 lab-net lab-token lab-examples lab-guide lab-try lab-menu lab-connect lab-stop lab-destroy
 release:        ; ./release.sh
 release-key:    ; ./release.sh key
 test-unit:      ; tests/unit/run.sh
@@ -18,6 +18,7 @@ lab-i2:         ; python3 lab/i2.py $(ARG) $(if $(PART),--part $(PART))
 lab-i3:         ; python3 lab/i3.py $(ARG)
 lab-net:        ; python3 lab/net.py $(ARG)
 lab-token:      ; python3 lab/i2.py $(ARG) --part token
+lab-examples:   ; python3 lab/examples.py $(ARG)
 lab-try:        ; python3 lab/try.py prepare $(ARG)
 lab-menu:       ; @python3 lab/try.py menu $(ARG)
 lab-connect:    ; @python3 lab/try.py connect $(ARG) --cn $(CN)

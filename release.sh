@@ -20,7 +20,7 @@ fi
 [ -z "$(git status --porcelain)" ] || { echo "BŁĄD: są niezapisane zmiany, najpierw commit" >&2; exit 1; }
 v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/vpnctl/__init__.py)
 mkdir -p dist
-git -c tar.umask=022 archive --format=tar.gz --prefix="vpnctl-$v/" -o "dist/vpnctl-$v.tar.gz" HEAD install.py vpnctl-ca src runtime README.md docs/WDROZENIE.md
+git -c tar.umask=022 archive --format=tar.gz --prefix="vpnctl-$v/" -o "dist/vpnctl-$v.tar.gz" HEAD install.py vpnctl-ca src runtime README.md PLAN.md docs
 cp "$dir/release.pub" dist/release.pub
 cd dist
 openssl pkeyutl -sign -rawin -inkey "$key" ${VPNCTL_RELEASE_PASS:+-passin "file:$VPNCTL_RELEASE_PASS"} -in "vpnctl-$v.tar.gz" -out "vpnctl-$v.tar.gz.sig"

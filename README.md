@@ -1,53 +1,52 @@
 # vpnctl
 
-Zarządzanie klientami OpenVPN Community: urządzenia, stałe adresy, cztery metody logowania (certyfikat, z hasłem, z kodem TOTP, z hasłem i kodem), polecenia i menu po polsku.
+Zarządzanie klientami OpenVPN Community: urządzenia ze stałymi adresami, cztery metody logowania, własne ustawienia sieci dla każdego klienta. Polecenia i menu po polsku.
 
-CA działa na osobnej maszynie (zalecane) albo na serwerze VPN. Wariant wybierasz przy instalacji.
+- **Logowanie:** certyfikat, a do niego hasło, kod TOTP albo oba.
+- **Ruch:** jeden klient może kierować przez VPN cały ruch, a inny tylko wskazane sieci. Serwer pilnuje tego w zaporze i przekazuje klientom DNS.
+- **CA:** na osobnej maszynie (zalecane) albo na serwerze VPN.
+- **Zmiany:** blokada, zgubiony laptop, nowy telefon czy odejście pracownika to jedno polecenie i działa od razu.
 
-Przez VPN może iść ruch do sieci firmowych albo cały ruch. Serwer przekazuje klientom DNS, a przekazywanie pakietów i NAT vpnctl ustawia sam: `vpnctl network set --help`. Każde urządzenie może mieć własny tryb, sieci i DNS: `vpnctl network device --help`.
+**Wersja 0.6.0, sprawdzona w kontenerach** z Debianem 13, Ubuntu 24.04 i 26.04. Nadaje się do prób i pilotażu. Aplikacji OpenVPN Connect i pracy na prawdziwym serwerze jeszcze nie sprawdzono, szczegóły są w [stanie prac](docs/STATUS.md).
 
-**Program sprawdzono w kontenerach.** Nadaje się do wypróbowania i pilotażu. Wyniki testów i otwarte decyzje: [docs/STATUS.md](docs/STATUS.md). Projekt: [logowanie](docs/ADR-001-auth.md), [CA, TOTP i wydania](docs/ADR-002-ca-i-wydania.md), [sieć](docs/ADR-003-siec.md). Plan: [PLAN.md](PLAN.md).
+## Od czego zacząć
 
-## Wypróbowanie w laboratorium
+| Kim jesteś | Czytaj |
+|---|---|
+| Chcesz tylko wypróbować | [Laboratorium LXD](docs/SRODOWISKO.md#laboratorium-lxd), około 10 minut |
+| Wdrażasz na serwerze | [Przygotowanie środowiska](docs/SRODOWISKO.md), potem [wdrożenie krok po kroku](docs/WDROZENIE.md) |
+| Zarządzasz użytkownikami | [Przykłady](docs/PRZYKLADY.md), a w razie kłopotów [rozwiązywanie problemów](docs/PROBLEMY.md) |
+| Łączysz się z VPN jako pracownik | [Instrukcja dla użytkownika](docs/UZYTKOWNIK.md) |
+| Oceniasz bezpieczeństwo | [Architektura i model zagrożeń](docs/ARCHITEKTURA.md) |
+| Zmieniasz kod | [Architektura](docs/ARCHITEKTURA.md), potem [rozwój i testy](docs/ROZWOJ.md) |
 
-Potrzebne: LXD dostępny bez sudo i Python 3. Wszystko dzieje się w trzech kontenerach `vpnctl-lab-<id>-*`, sieć hosta się nie zmienia. Listę laboratoriów pokazuje `make lab-status`. Pierwsze tworzy `make lab-new`.
+## Wszystkie dokumenty
 
-1. Uruchom kontenery i czystą instalację vpnctl (około pół minuty). **Kasuje dane testowe tego laboratorium.**
+**Część użytkowa**
 
-   ```bash
-   make lab-try ID=e5d914
-   ```
+- [Przygotowanie środowiska](docs/SRODOWISKO.md): serwer, maszyna CA, komputery, laboratorium
+- [Wdrożenie](docs/WDROZENIE.md): od czystego systemu do pierwszego klienta, kopia, aktualizacja, odtworzenie
+- [Przykłady](docs/PRZYKLADY.md): od potrzeby do wyniku
+- [Polecenia, menu i ustawienia](docs/POLECENIA.md): pełny spis
+- [Rozwiązywanie problemów](docs/PROBLEMY.md): objawy, komunikaty i kody
+- [Instrukcja dla użytkownika VPN](docs/UZYTKOWNIK.md): do wysłania pracownikom
 
-2. Otwórz menu i wybierz „Dodaj urządzenie”: login `test`, nazwa `laptop`, metoda „certyfikat + hasło”, adres i ważność puste (Enter), potem hasło testowej CA (wypisał je `make lab-try`) i hasło VPN co najmniej 12 znaków. `0` wychodzi z menu.
+**Część techniczna**
 
-   ```bash
-   make lab-menu ID=e5d914
-   ```
+- [Architektura](docs/ARCHITEKTURA.md): składniki, przebiegi, baza, zapora, model zagrożeń
+- Decyzje: [logowanie](docs/ADR-001-auth.md), [CA, TOTP i wydania](docs/ADR-002-ca-i-wydania.md), [sieć](docs/ADR-003-siec.md)
+- [Rozwój i testy](docs/ROZWOJ.md)
+- [Stan prac i wyniki testów](docs/STATUS.md)
+- [Pierwotny plan](PLAN.md)
 
-3. Połącz się prawdziwym klientem z drugiego kontenera. Podaj login `test` i to samo hasło. Sukces to wiersz `Initialization Sequence Completed`. Ctrl+C rozłącza.
+## Najkrótszy przykład
 
-   ```bash
-   make lab-connect ID=e5d914 CN=test-laptop
-   ```
+Na działającym serwerze, z konta administratora:
 
-4. W trakcie połączenia możesz w drugim terminalu otworzyć menu i sprawdzić „Aktywne sesje”, „Zablokuj urządzenie” albo „Ważność tokenu sesji”.
+```bash
+sudo vpnctl add anna --device laptop --auth cert-pass-totp --traffic full
+sudo vpnctl add piotr --device laptop --auth cert-pass-totp --routes 10.20.5.0/24
+sudo vpnctl list
+```
 
-5. Zatrzymaj kontenery. Dane zostają do następnego `make lab-try`.
-
-   ```bash
-   make lab-stop ID=e5d914
-   ```
-
-Pojedyncze polecenie zamiast menu: `lxc exec vpnctl-lab-e5d914-srv -- vpnctl list`. Pełna lista: `vpnctl --help`.
-
-## Wdrożenie na serwerze
-
-Instrukcja od czystego Debiana lub Ubuntu, z podziałem na maszyny i konta: [docs/WDROZENIE.md](docs/WDROZENIE.md). Przeczytaj najpierw „Zanim wdrożysz”.
-
-## Czas ważności logowania
-
-Domyślnie 8 godzin. Zmiana działa od razu, bez restartu OpenVPN: `vpnctl settings token-lifetime 12h` albo menu „Ważność tokenu sesji”. Zakres od `5m` do `168h`.
-
-## Testy
-
-`make test-unit` działa na hoście bez roota. Testy w kontenerach opisuje [docs/STATUS.md](docs/STATUS.md).
+Anna ma cały ruch przez VPN, a Piotr tylko sieć `10.20.5.0/24`. To samo zrobisz w menu: `sudo vpnctl menu`.
