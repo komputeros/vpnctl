@@ -20,12 +20,13 @@ from vpnlab import BASE, REPO, Lab, LabError, parallel, run
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--id")
-ap.add_argument("--part", choices=("all", "base", "devices"), default="all", help="base: ustawienia wspólne, devices: trzech różnych klientów naraz")
+ap.add_argument("--part", choices=("all", "base", "devices", "nat"), default="all", help="base: ustawienia wspólne, devices: trzech różnych klientów naraz, nat: cudza maskarada i doctor")
 args = ap.parse_args()
 lab, t_start = Lab.pick(args.id).exclusive(), time.time()
 VERSION = re.search(r'__version__ = "(.+)"', (REPO / "src/vpnctl/__init__.py").read_text())[1]
 OLD_REV, OLD_VERSION = "698324b", "0.4.0"
 MID_REV, MID_VERSION = "5df919b", "0.5.0"
+PREV_REV, PREV_VERSION = "884e891", "0.6.0"
 BRANCH, BRANCH_DNS = "10.30.0.10", "10.30.0.53"  # sieć B, a sieć A to OFFICE
 OFFICE, OFFICE_DNS, OTHER, INTERNET, METADATA = "10.20.0.10", "10.20.0.53", "192.168.77.2", "203.0.113.10", "169.254.169.254"
 V6 = f"2001:db8:{lab.id[:4]}:99::1"
@@ -157,7 +158,7 @@ def inst(cmd, code=0, tree="/opt/vpnctl/current"):
 
 
 def setup():
-    roles = BASE if args.part == "base" else (*BASE, "c3")
+    roles = BASE if args.part in ("base", "nat") else (*BASE, "c3")
     parallel(lab.launch, roles)
     parallel(lab.packages, roles)
     lab.sh("srv", "command -v ufw >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get -qy install ufw >/dev/null; ufw --force reset >/dev/null; ufw --force disable >/dev/null", timeout=200)
@@ -176,7 +177,7 @@ def setup():
     lab.sh("c1", f"ip -6 addr replace {g}1/64 dev eth0 nodad; ip -6 route replace 2000::/3 via {ll} dev eth0 metric 5")
     for n, b, s in rel.values():
         put("srv", f"/root/{n}", b), put("srv", f"/root/{n}.sig", s)
-    for k, v in (("old", OLD_VERSION), ("mid", MID_VERSION)):
+    for k, v in (("old", OLD_VERSION), ("mid", MID_VERSION), ("prev", PREV_VERSION), ("new", VERSION)):
         lab.sh("srv", f"cd /root && rm -rf vpnctl-{v} && tar --no-same-owner -xzf {rel[k][0]}")
 
 
@@ -257,7 +258,7 @@ def g_firewalls(h):
     rec("N13", own()[0], "reload nftables.service też")
     lab.sh("srv", "ufw allow 22/tcp >/dev/null; ufw allow 1194/udp >/dev/null; ufw --force enable", timeout=60)
     e = il.v("doctor", code=4)
-    msg = next(c["info"] for c in e["checks"] if c["check"].startswith("brama"))
+    msg = next(c["info"] for c in e["checks"] if c["check"].startswith("przekazywanie"))
     rec("N14", "sudo ufw route allow in on tun-vpnctl" in msg and not re.match(r"\d", fetch("c1", INTERNET)), "ufw blokuje przekazywanie, doctor podaje dokładne polecenie", msg)
     rec("N14", "ufw route allow" in " ".join(il.v("network", "show")["problems"]), "network show też to pokazuje")
     lab.sh("srv", "ufw route allow in on tun-vpnctl")
@@ -467,9 +468,188 @@ def g_devices():
     rec("D12", own() == OFF, "network reset usuwa wszystko", own())
 
 
+# --- cudza maskarada i doctor ----------------------------------------------------
+
+SUB, LAN = "10.203.47.0/24", "10.20.0.0/16"
+IPT = "iptables -t nat -{} POSTROUTING -s " + SUB + " -o off0 -j MASQUERADE"
+NFT = ("nft add table ip admin; nft add chain ip admin post '{ type nat hook postrouting priority srcnat; policy accept; }'; nft add rule ip admin post ip saddr " + SUB + " oifname off0 masquerade", "nft delete table ip admin")
+
+
+def second():
+    """Czy tablica vpnctl ma własną maskaradę. None, gdy tablicy nie ma."""
+    p = lab.sh("srv", "nft list table inet vpnctl", check=False)
+    return None if p.returncode else b"masquerade" in p.stdout
+
+
+def doctor(part="przekazywanie", code=None):
+    """(kod wyjścia, wiersz z doctor) tak, jak widzi je administrator."""
+    p = lab.sh("srv", "vpnctl doctor", check=False)
+    line = next((x for x in p.stdout.decode().splitlines() if part in x), "")
+    print(f"      doctor, kod {p.returncode}: {line}", flush=True)
+    return p.returncode, line
+
+
+def monitored():
+    p = lab.sh("srv", "vpnctl monitor --json", check=False).stdout.decode()
+    return re.findall(r'"code": ?"(\w+)"', p)
+
+
+def works():
+    """Klient dociera do firmy z adresu serwera, a inna sieć prywatna jest zablokowana, także z ręczną trasą."""
+    return fetch("c1", OFFICE) == "10.20.0.1" and reached("c1", OFFICE, OTHER, force=True) == "A"
+
+
+def clean():
+    return lab.out("srv", "vpnctl audit >/dev/null 2>&1; echo $?").strip() == "0"
+
+
+def case(tid, what, on, off, own_nat, extra="", good=None):
+    """Cudza reguła, potem network set: notatka, brak albo obecność własnej maskarady, klient, doctor i audit."""
+    lab.sh("srv", on, timeout=60)
+    before = foreign()
+    notes = lab.sh("srv", f"vpnctl network set --routes {LAN} --dry-run").stdout.decode()
+    r, ok = change("anna-laptop", "set", f"--routes={LAN}")
+    if extra:
+        lab.sh("srv", extra, timeout=60)
+    code, line = doctor()
+    ev = {"własna": second(), "notatka": "nie doda drugiej" in notes, "wróciła sesja": ok, "ruch": works(), "doctor": code, "audit": clean(), "cudze bez zmian": foreign() == before if not extra else "–"}
+    rec(tid, ev == {"własna": own_nat, "notatka": not own_nat, "wróciła sesja": True, "ruch": True, "doctor": 0, "audit": True, "cudze bez zmian": True if not extra else "–"}
+        and ("nie dodaje drugiej" in line) != own_nat, what, ev)
+    change("anna-laptop", "set", "--routes=none"), il.v("network", "reset", "--yes")
+    if off:
+        lab.sh("srv", off, timeout=60)
+
+
+def fresh_start(version, *opts):
+    lab.sh("srv", "vpnctl network reset --yes 2>/dev/null; nft flush ruleset; echo 0 > /proc/sys/net/ipv4/ip_forward\n" + OLD)
+    return lambda: inst(f"install --remote {il.srv} --ca local --ca-pass-file /root/ca.pass --release-key /root/release.pub {' '.join(opts)}", 0, f"/root/vpnctl-{version}")[1]
+
+
+def forward():
+    return lab.out("srv", "cat /proc/sys/net/ipv4/ip_forward").strip()
+
+
+def session(cn="anna-laptop"):
+    prof[cn] = il.profile(cn)
+    h = il.hold("c1", cn, prof[cn], {}, seconds=1500)
+    time.sleep(2)
+    return h
+
+
+def g_foreign_nat():
+    lab.sh("srv", "command -v iptables >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get -qy install iptables >/dev/null", timeout=200)
+    print("      ", lab.out("srv", "nft --version; iptables --version").replace("\n", " | "))
+    # 0.6.0 z cudzą maskaradą, aktualizacja i wycofanie
+    go = fresh_start(PREV_VERSION, f"--route {LAN}")
+    lab.sh("srv", IPT.format("A"))
+    go()
+    il.v("add", "anna", "--device=laptop", "--auth=cert")
+    h = session()
+    a = second(), works()
+    inst(f"upgrade /root/{rel['new'][0]}")
+    b = second(), works(), doctor()[0], clean()
+    inst("rollback")
+    c = second(), works(), lab.out("srv", "vpnctl --version").split()[-1], il.v("doctor") is not None, clean()
+    inst(f"upgrade /root/{rel['new'][0]}")
+    d = second(), works(), clean()
+    rec("F08", (a, b, c, d) == ((True, True), (False, True, 0, True), (True, True, PREV_VERSION, True, True), (False, True, True)), f"cudza maskarada: {PREV_VERSION} → {VERSION} → {PREV_VERSION} → {VERSION}, klient działa cały czas", (a, b, c, d))
+    il.v("network", "set", "--nat=off", "--yes")
+    lab.sh("srv", IPT.format("D") + "; echo 0 > /proc/sys/net/ipv4/ip_forward")
+
+    # doctor przy nat=off
+    code, line = doctor()
+    rec("F09", code == 0 and line.startswith("UWAGA") and "wyłączone" in line and "network" in monitored(), "nat=off, przekazywanie wyłączone: UWAGA, kod 0, wpis w monitorze")
+    inst(f"upgrade /root/{rel['new'][0]}")
+    inst("rollback"), inst(f"upgrade /root/{rel['new'][0]}")
+    rec("F09", lab.out("srv", "vpnctl --version").split()[-1] == VERSION, "ostrzeżenia nie cofają aktualizacji ani wycofania")
+    lab.sh("srv", "echo 1 > /proc/sys/net/ipv4/ip_forward")
+    code, line = doctor()
+    rec("F10", code == 0 and line.startswith("OK") and "nie widać maskarady" in line, "nat=off, przekazywanie włączone, bez maskarady")
+    for name, on, off, found in (("iptables", IPT.format("A"), IPT.format("D"), True), ("nft", *NFT, True), ("tylko 172.17.0.0/16", IPT.format("A").replace(SUB, "172.17.0.0/16"), IPT.format("D").replace(SUB, "172.17.0.0/16"), False)):
+        lab.sh("srv", on)
+        code, line = doctor()
+        rec("F10", code == 0 and line.startswith("OK") and ("maskaradę klientów VPN robi" in line) == found and (not found or works_plain()), f"nat=off, maskarada: {name}")
+        lab.sh("srv", off)
+    lab.sh("srv", "ip route add unreachable 10.40.0.0/16")
+    il.v("network", "set", f"--routes={LAN} 10.40.0.0/16", "--yes")
+    code, line = doctor("trasy")
+    rec("F11", code == 0 and line.startswith("UWAGA") and "nie ma trasy do 10.40.0.0/16" in line and "network" in monitored(), "sieć bez trasy: UWAGA, kod 0, wpis w monitorze")
+    lab.sh("srv", "ip route del unreachable 10.40.0.0/16; echo 0 > /proc/sys/net/ipv4/ip_forward")
+    change("anna-laptop", "set", "--routes=none"), il.v("network", "reset", "--yes")
+
+    # cudza maskarada obejmuje klientów
+    case("F01", "maskarada z iptables: bez drugiej", IPT.format("A"), IPT.format("D"), False)
+    case("F01", "maskarada z nft: bez drugiej", *NFT, False)
+    rules = f"*nat\\n:POSTROUTING ACCEPT [0:0]\\n-A POSTROUTING -s {SUB} -o off0 -j MASQUERADE\\nCOMMIT\\n"
+    case("F01", "maskarada z ufw (before.rules): bez drugiej",
+         f"cp -p /etc/ufw/before.rules /root/before.rules; printf '{rules}' | cat - /root/before.rules > /etc/ufw/before.rules; ufw allow 22/tcp >/dev/null; ufw allow 1194/udp >/dev/null; ufw route allow in on tun-vpnctl >/dev/null; ufw --force enable",
+         "ufw --force disable; cp -p /root/before.rules /etc/ufw/before.rules; ufw --force reset >/dev/null; iptables -t nat -F; echo 0 > /proc/sys/net/ipv4/ip_forward", False)
+    # nie obejmuje
+    for name, rule in (("tylko 172.17.0.0/16", IPT.replace(SUB, "172.17.0.0/16")), ("tylko inny interfejs", IPT.replace("off0", "eth0")), ("tylko tcp", IPT.replace("-j", "-p tcp -j"))):
+        case("F02", f"maskarada {name}: vpnctl dodaje własną", rule.format("A"), rule.format("D"), True)
+
+    # reguła znika i wraca
+    lab.sh("srv", IPT.format("A"))
+    change("anna-laptop", "set", f"--routes={LAN}")
+    start = second(), works()
+    lab.sh("srv", IPT.format("D"))
+    code, line = doctor()
+    gone = code, line.startswith("BŁĄD") and "network apply" in line, "gateway" in monitored(), fetch("c1", OFFICE) != "10.20.0.1"
+    il.v("network", "apply")
+    fixed = second(), works(), doctor()[0], clean()
+    lab.sh("srv", IPT.format("A"))
+    code, line = doctor()
+    both = code, "własną usunie" in line, works()
+    il.v("network", "apply")
+    rec("F04", (start, gone, fixed, both, second(), works(), clean()) == ((False, True), (4, True, True, True), (True, True, 0, True), (0, True, True), False, True, True), "cudza reguła znika: BŁĄD i monitor, apply dodaje własną; wraca: apply usuwa własną", (start, gone, fixed, both))
+
+    # nowy cel innym łączem
+    il.v("add", "ewa", "--device=tel", "--auth=cert", "--traffic=full")
+    rec("F05", second() is True and works() and doctor()[0] == 0, "urządzenie full, a cudza reguła tylko dla sieci firmowej: vpnctl dodaje własną")
+    il.v("device", "remove", "ewa-tel", "--yes")
+    rec("F05", second() is False and works(), "po usunięciu tego urządzenia własna maskarada znika")
+
+    # restart z trwałą cudzą regułą
+    lab.sh("srv", IPT.format("D") + "; cp -p /etc/nftables.conf /root/nftables.conf; printf 'table ip admin {\\n chain post {\\n type nat hook postrouting priority srcnat; policy accept;\\n ip saddr %s oifname off0 masquerade\\n }\\n}\\n' '" + SUB + "' >> /etc/nftables.conf; systemctl enable nftables; systemctl restart nftables", timeout=60)
+    il.v("network", "apply")
+    h.stop()
+    run(["lxc", "restart", f"local:{lab.name('srv')}"], timeout=120)
+    lab.wait_net("srv", 90)
+    for _ in range(60):
+        if lab.sh("srv", "test -S /run/openvpn-server/vpnctl.sock && systemctl is-active -q vpnctl-network", check=False).returncode == 0:
+            break
+        time.sleep(0.5)
+    early = second(), forward()
+    lab.sh("srv", WORLD_UP)
+    h = il.hold("c1", "anna-laptop", prof["anna-laptop"], {}, seconds=1500)
+    time.sleep(2)
+    rec("F07", early == (False, "1") and works() and doctor()[0] == 0 and clean() and second() is False, "restart z trwałą cudzą maskaradą: działa, bez drugiej", early)
+    lab.sh("srv", "cp -p /root/nftables.conf /etc/nftables.conf; systemctl disable nftables; nft delete table ip admin; vpnctl network apply")
+
+    # przekazywanie po wyłączeniu
+    h.stop()
+    seen = []
+    for before, extra in (("1", ""), ("0", ""), ("0", "iptables -t nat -N DOCKER")):
+        go = fresh_start(VERSION, f"--route {LAN}")
+        lab.sh("srv", f"echo {before} > /proc/sys/net/ipv4/ip_forward")
+        go()
+        lab.sh("srv", extra or "true")
+        on = forward()
+        il.v("network", "reset", "--yes")
+        seen.append((on, forward()))
+        lab.sh("srv", "iptables -t nat -X DOCKER 2>/dev/null; true")
+    rec("F06", seen == [("1", "1"), ("1", "0"), ("1", "1")], "network reset: przekazywanie włączone wcześniej zostaje, wyłączone wraca, z Dockerem zostaje", seen)
+    lab.sh("srv", "nft flush ruleset; echo 0 > /proc/sys/net/ipv4/ip_forward")
+
+
+def works_plain():
+    """Przy nat=off dostępu pilnuje administrator, więc sprawdzamy tylko drogę do firmy."""
+    return fetch("c1", OFFICE) == "10.20.0.1"
+
+
 prof = {}
 with tempfile.TemporaryDirectory(prefix="vpnctl-net-") as tmp:
-    rel = {"old": package(tmp, OLD_REV), "mid": package(tmp, MID_REV), "new": package(tmp, "origin/HEAD")}
+    rel = {"old": package(tmp, OLD_REV), "mid": package(tmp, MID_REV), "prev": package(tmp, PREV_REV), "new": package(tmp, "origin/HEAD")}
     pub = Path(tmp, "key/release.pub").read_text()
     parallel(lab.launch, BASE)
     il = I2Lab(lab)
@@ -477,7 +657,7 @@ with tempfile.TemporaryDirectory(prefix="vpnctl-net-") as tmp:
         setup()
         il.srv = lab.ip("srv")
         print("system:", lab.out("srv", ". /etc/os-release; echo $PRETTY_NAME").strip(), "|", lab.out("c1", "openvpn --version | head -1").strip()[:20], f"| przygotowanie {time.time() - t_start:.0f} s", flush=True)
-        if args.part != "devices":
+        if args.part in ("all", "base"):
             h = g_upgrade()
             g_split_dns(h)
             g_full(h)
@@ -486,8 +666,10 @@ with tempfile.TemporaryDirectory(prefix="vpnctl-net-") as tmp:
             g_off(h)
             g_no_ipv6()
             g_fresh()
-        if args.part != "base":
+        if args.part in ("all", "devices"):
             g_devices()
+        if args.part in ("all", "nat"):
+            g_foreign_nat()
         lab.sh("srv", "ip link del off0; kill $(cat /run/world.pid)", check=False)
     except (LabError, subprocess.SubprocessError, KeyError, StopIteration) as e:
         il.errors.append(str(e))
