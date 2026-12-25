@@ -44,7 +44,7 @@ Pod spodem są dwie długie sumy. Zostaw to okno otwarte, zaraz się przydadzą.
 
 ```bash
 cd dist
-scp release.pub vpnctl-0.6.0.tar.gz jan@vpn.firma.pl:
+scp release.pub vpnctl-0.6.1.tar.gz jan@vpn.firma.pl:
 ```
 
 ## 3. Zainstaluj potrzebne programy
@@ -62,11 +62,11 @@ sudo apt install -y libpam-google-authenticator qrencode
 🖥️ **Serwer**:
 
 ```bash
-sudo tar -C /root --no-same-owner -xzf vpnctl-0.6.0.tar.gz
+sudo tar -C /root --no-same-owner -xzf vpnctl-0.6.1.tar.gz
 ```
 
 ```bash
-sudo python3 -I /root/vpnctl-0.6.0/install.py install \
+sudo python3 -I /root/vpnctl-0.6.1/install.py install \
   --remote vpn.firma.pl \
   --ca separate \
   --release-key release.pub
@@ -80,15 +80,15 @@ sudo python3 -I /root/vpnctl-0.6.0/install.py install \
 
 ```bash
 sudo apt install -y openssl python3 openssh-client
-scp jan@vpn.firma.pl:vpnctl-0.6.0.tar.gz .
-sha256sum vpnctl-0.6.0.tar.gz
+scp jan@vpn.firma.pl:vpnctl-0.6.1.tar.gz .
+sha256sum vpnctl-0.6.1.tar.gz
 ```
 
 Porównaj wynik z sumą tej paczki na swoim komputerze z kroku 1. Różni się? Nie idź dalej.
 
 ```bash
-tar -xzf vpnctl-0.6.0.tar.gz
-vpnctl-0.6.0/vpnctl-ca init
+tar -xzf vpnctl-0.6.1.tar.gz
+vpnctl-0.6.1/vpnctl-ca init
 ```
 
 Program poprosi o nowe **hasło CA**. Zawsze używaj tu tego samego konta, bo klucz leży w jego katalogu `vpnctl-ca`.
@@ -109,7 +109,7 @@ sudo vpnctl ca export > zadanie.json
 
 ```bash
 scp jan@vpn.firma.pl:zadanie.json .
-vpnctl-0.6.0/vpnctl-ca sign zadanie.json \
+vpnctl-0.6.1/vpnctl-ca sign zadanie.json \
   --out odpowiedz.json --allow-server
 scp odpowiedz.json jan@vpn.firma.pl:
 rm zadanie.json odpowiedz.json
@@ -196,7 +196,7 @@ sudo vpnctl ca export > zadanie.json
 
 ```bash
 scp jan@vpn.firma.pl:zadanie.json .
-vpnctl-0.6.0/vpnctl-ca sign zadanie.json \
+vpnctl-0.6.1/vpnctl-ca sign zadanie.json \
   --out odpowiedz.json
 scp odpowiedz.json jan@vpn.firma.pl:
 rm zadanie.json odpowiedz.json

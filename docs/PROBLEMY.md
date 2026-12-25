@@ -64,7 +64,7 @@ sudo vpnctl network device anna-laptop
 
 - **Nie widzi firmy:** nie ma sieci na liście. [Ustaw ją](PRZYKLADY.md#kto-co-widzi).
 - **Internet działa, a firma nie:** ma `full` bez sieci firmowej. Dodaj `--routes` z siecią.
-- **Sieci są, a nic nie dociera:** blokuje inna zapora. `doctor` poda polecenie, zwykle `sudo ufw route allow in on tun-vpnctl`.
+- **Sieci są, a nic nie dociera:** blokuje inna zapora. `doctor` poda polecenie, zwykle `sudo ufw route allow in on tun-vpnctl`. Czasem serwer sam nie ma trasy do firmy, o tym też powie `doctor`.
 - **`Destination administratively prohibited`:** tego adresu nie ma na liście sieci tej osoby.
 - **Nie działa część adresów w firmie:** [ta sama sieć w domu i w firmie](WDROZENIE.md#konflikt-z-siecią-domową).
 - **Adresy działają, nazwy nie:** klient nie ustawił DNS. [Dotyczy głównie Linuksa](WDROZENIE.md#ograniczenia-po-stronie-klienta).
@@ -183,6 +183,7 @@ Pole `code` w `/run/vpnctl-monitor/status.json`.
 | `operation_interrupted` | Przerwana operacja. [Jak wyżej](#przerwana-operacja) |
 | `service_down`, `service_failed` | Usługa nie działa. `journalctl -u NAZWA`, potem `systemctl restart NAZWA` |
 | `gateway` | Brama nie działa albo blokuje ją inna zapora. Polecenie z komunikatu |
+| `network` | Serwer nie ma trasy do którejś sieci albo przy wyłączonym NAT nie przekazuje pakietów. [Jak to sprawdzić](USTAWIENIA-SERWERA.md#sprawdź-to-na-serwerze) |
 
 „Kontrola stanu nie działa od ponad godziny” oznacza, że stoi `vpnctl-monitor.timer`. Uruchom go: `sudo systemctl restart vpnctl-monitor.timer`.
 

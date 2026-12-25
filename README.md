@@ -38,6 +38,8 @@ sudo vpnctl user remove anna
 - **Coś nie działa:** [Rozwiązywanie problemów](docs/PROBLEMY.md)
 - **Instrukcja dla pracownika:** [Jak się połączyć](docs/UZYTKOWNIK.md)
 - **Kopie, aktualizacje, SSH, alarmy:** [Po instalacji](docs/WDROZENIE.md)
+- **Ustawienia OpenVPN i NAT na serwerze:** [Co jest włączone i dlaczego](docs/USTAWIENIA-SERWERA.md)
+- **Pliki, konta i usługi:** [Co i gdzie powstaje](docs/PLIKI.md)
 - **Wszystkie polecenia:** [Spis](docs/POLECENIA.md)
 - **Jak to działa w środku:** [Architektura](docs/ARCHITEKTURA.md)
 - **Próba bez serwera, na jednym komputerze:** [Laboratorium](docs/SRODOWISKO.md#laboratorium-lxd)
@@ -45,4 +47,4 @@ sudo vpnctl user remove anna
 
 ## Czy to gotowe?
 
-Do prób i małego pilotażu tak. Wersja 0.6.0 przeszła testy na Ubuntu 24.04, Ubuntu 26.04 i Debianie 13, ale tylko w kontenerach. Aplikacji OpenVPN Connect i pracy na prawdziwym serwerze jeszcze nie sprawdziliśmy.
+Do prób i małego pilotażu tak. Wersja 0.6.1 przeszła testy na Ubuntu 24.04, Ubuntu 26.04 i Debianie 13, ale tylko w kontenerach. Aplikacji OpenVPN Connect i pracy na prawdziwym serwerze jeszcze nie sprawdziliśmy.

@@ -63,6 +63,14 @@ def needs_gateway(cfg):
     return bool(cfg.traffic == "full" or cfg.routes or any(d != cfg.server_ip for d in cfg.dns))
 
 
+def targets(cfg, devices, own):
+    """Dokąd serwer ma przekazywać ruch: (czy w ogóle ma, sieci i serwery DNS spoza VPN). Domyślne ustawienia i aktywne urządzenia."""
+    every = [cfg] + [effective(cfg, own.get(d["id"], {})) for d in devices if d["ip"] and d["status"] == d["user_status"] == "active"]
+    nets = {r for c in every for r in c.routes}
+    nets |= {ipaddress.IPv4Network(d) for c in every for d in c.dns if d not in c.subnet and not any(d in r for r in nets)}
+    return any(map(needs_gateway, every)), sorted(nets)
+
+
 def client_options(cfg, mine):
     """Wiersze CCD po adresie. DNS zawsze idzie przez tunel, także w trybie split.
 
@@ -167,6 +175,25 @@ def blockers(ruleset_json, t):
     return out
 
 
+def has_masquerade(ruleset_json, subnet):
+    """Czy cudze reguły nftables (także z iptables-nft) mogą tłumaczyć adresy klientów VPN. Reguły tylko dla innych adresów, np. Dockera, się nie liczą."""
+    for r in (i["rule"] for i in ruleset_json.get("nftables", []) if "rule" in i):
+        e = r.get("expr", [])
+        if (r["family"], r["table"]) == ("inet", "vpnctl") or not any(
+                "masquerade" in x or "snat" in x or isinstance(x.get("xt"), dict) and x["xt"].get("name") in ("MASQUERADE", "SNAT") for x in e):
+            continue
+        for m in (x["match"] for x in e if "match" in x):
+            left, right = m.get("left"), m.get("right")
+            if m.get("op") != "==" or not isinstance(left, dict) or left.get("payload") != {"protocol": "ip", "field": "saddr"}:
+                continue
+            p = right["prefix"] if isinstance(right, dict) and "prefix" in right else {"addr": right, "len": 32}
+            if isinstance(p["addr"], str) and not ipaddress.IPv4Network(f"{p['addr']}/{p['len']}", strict=False).overlaps(subnet):
+                break
+        else:
+            return True
+    return False
+
+
 class System:
     """Zmiany w systemie. Testy bez roota podstawiają własną wersję."""
 
@@ -264,6 +291,42 @@ class System:
         if self.run("systemctl", "is-enabled", "--quiet", UNIT, ok=True).returncode:
             out.append(f"Brama nie włączy się po restarcie systemu. sudo systemctl enable {UNIT}")
         return out + [f"{d} {' ; '.join(c)}" for d, c in self.blockers(t)]
+
+    def outside(self, cfg):
+        """Brama prowadzona przez administratora (nat inny niż on), a klienci mają sieci: (ostrzeżenia, opis)."""
+        warn = [] if self.forwarding() == "1" else [
+            "Klienci mają mieć dostęp do sieci, ale przekazywanie pakietów na serwerze jest wyłączone. Najprościej: sudo vpnctl network set --nat on"]
+        try:
+            rules = json.loads(self.run("nft", "-j", "list", "ruleset").stdout)
+        except (VpnctlError, ValueError):
+            return warn, ["nie udało się odczytać reguł nftables, więc maskarada jest niesprawdzona"]
+        info = ["NAT w vpnctl jest wyłączony"]
+        info.append("w nftables widać maskaradę, która może obejmować klientów VPN" if has_masquerade(rules, cfg.subnet) else
+                    f"w nftables nie widać maskarady, więc router firmowy musi znać trasę do {cfg.subnet} przez ten serwer")
+        return warn, info + [f"sprawdź swoją zaporę: tablica {c['table']}, łańcuch {c['name']} domyślnie odrzuca przekazywany ruch" for c in
+                             (i["chain"] for i in rules.get("nftables", []) if "chain" in i) if c.get("hook") == "forward" and c.get("policy") == "drop"]
+
+    def reachable(self, nets):
+        """Czy serwer ma trasę do każdej sieci: (ostrzeżenia, opis). Sprawdza tablicę tras i pierwszy adres sieci, niczego nie wysyła."""
+        def ask(*a):
+            p = self.run("ip", "-j", "-4", "route", *a, ok=True)
+            try:
+                return json.loads(p.stdout)[0] if p.returncode == 0 else {}
+            except (ValueError, LookupError):
+                return {}
+        warn, info, default = [], [], ask("show", "default").get("gateway")
+        for n in nets:
+            r = ask("get", str(n[1] if n.num_addresses > 1 else n[0]))
+            if not r.get("dev"):
+                warn.append(f"Serwer nie ma trasy do {n}, więc klienci VPN też tam nie dotrą. Sprawdź: ip route get {n[1] if n.num_addresses > 1 else n[0]}")
+            elif r.get("gateway") and r["gateway"] == default and n.is_private:
+                if ipaddress.ip_address(r.get("prefsrc", "0.0.0.0")).is_global:
+                    warn.append(f"Serwer wysyła ruch do sieci prywatnej {n} prosto do internetu ({default}). Bez połączenia z firmą klienci tam nie dotrą.")
+                else:
+                    info.append(f"{n} przez bramę domyślną {default}, która musi znać tę sieć")
+            else:
+                info.append(f"{n} przez {r['dev']}")
+        return warn, info
 
     def restart_server(self, instance):
         """True, gdy serwer działał i został uruchomiony ponownie."""

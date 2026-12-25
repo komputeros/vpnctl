@@ -1,6 +1,6 @@
 # Polecenia, menu i ustawienia
 
-Pełny spis dla vpnctl 0.6.0. Gotowe przepisy od potrzeby do wyniku są w [przykładach](PRZYKLADY.md).
+Pełny spis dla vpnctl 0.6.1. Gotowe przepisy od potrzeby do wyniku są w [przykładach](PRZYKLADY.md).
 
 ## Zasady wspólne
 
@@ -138,7 +138,7 @@ Profile i pliki TOTP leżą w `/run/vpnctl/export` i same znikają po 30 minutac
 |---|---|
 | `vpnctl settings show` | Najważniejsze ustawienia |
 | `vpnctl settings token-lifetime CZAS` | Jak długo po zalogowaniu nie pytać o hasło i kod, np. `12h`. Zakres od `5m` do `168h`<br>Opcje: `--dry-run` `--yes` |
-| `vpnctl doctor` | Programy, usługi, certyfikaty, brama |
+| `vpnctl doctor` | Programy, usługi, certyfikaty, przekazywanie pakietów, NAT i trasy serwera |
 | `vpnctl audit` | Porównuje bazę z plikami, CA, CRL i zaporą |
 | `vpnctl monitor` | Terminy i usługi, zapisuje `status.json` |
 | `vpnctl recover` | Doprowadza przerwaną operację do bezpiecznego stanu. Numer podaje `audit`<br>Opcje: `--operation` |

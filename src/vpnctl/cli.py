@@ -313,7 +313,7 @@ def c_ca_status(a, o, t):
 
 
 def c_monitor(a, o, t):
-    d = monitor.collect(o.cfg, o.paths, o.reg, o.ca, gateway=o.gateway_problems)
+    d = monitor.collect(o.cfg, o.paths, o.reg, o.ca, gateway=o.gateway_problems, network=o.gateway_warnings)
     monitor.publish(o.paths, d)
     if not d["ok"]:
         raise VpnctlError(f"Ostrzeżenia: {len(d['problems'])}.", 6, status=d)
@@ -495,9 +495,12 @@ def c_doctor(a, o, t):
     test("certyfikat serwera", lambda: f"ważny do {pki.inspect((o.paths.certs / 'server.crt').read_bytes())['not_after'][:10]}")
     test("CRL", lambda: f"ważna do {pki_summary(o.paths)['crl_next_update']}" if pki_summary(o.paths)["crl_next_update"] > now() else False)
     test("adres w profilach", lambda: o.cfg.remote or False)
-    if o.cfg.nat == "on":
-        problems = o.gateway_problems()
-        out.append({"check": "brama VPN: przekazywanie i NAT", "ok": not problems, "info": " | ".join(problems)})
+    # Ostrzeżenie nie jest błędem: zależy od sieci wokół serwera, więc nie może cofać aktualizacji programu
+    seen, problems = o.gateway_check(), o.gateway_problems()
+    for name, key, bad in (("przekazywanie pakietów i NAT", "gateway", problems), ("trasy serwera do sieci klientów", "routes", [])):
+        warn, info = seen[key]
+        if bad or warn or info:
+            out.append({"check": name, "ok": not bad, "warning": bool(warn), "info": " | ".join(bad or warn + info)})
     test("wolne miejsce", lambda: shutil.disk_usage(o.paths.state).free > 50 * 2 ** 20)
     for u in (f"openvpn-server@{o.cfg.instance}.service", "vpnctl-authd.socket", "vpnctl-monitor.timer", "vpnctl-export-clean.timer"):
         test(u, lambda u=u: subprocess.run(["systemctl", "is-active", "--quiet", u]).returncode == 0)
@@ -681,12 +684,12 @@ def render(what, d):
     if what == "doctor":
         return checks(d["checks"])
     if what == "network device":
-        rows = [f"Urządzenie: {d['cn']} ({d['ip'] or 'bez adresu'})", *network_rows(d)] + ([] if d["enforced"] else ["Zapora vpnctl jest wyłączona, więc serwer nie pilnuje tych ustawień."]) + [f"UWAGA: {p}" for p in d["problems"]]
+        rows = [f"Urządzenie: {d['cn']} ({d['ip'] or 'bez adresu'})", *network_rows(d)] + ([] if d["enforced"] else ["Zapora vpnctl jest wyłączona, więc serwer nie pilnuje tych ustawień."]) + [f"UWAGA: {p}" for p in d["problems"] + d["warnings"]]
         return "\n".join(rows + (["Urządzenie połączy się ponownie."] if d.get("reconnected") else []))
     if what.startswith("network "):
         rows = [f"Ruch klientów: {'cały przez VPN (full)' if d['traffic'] == 'full' else 'tylko sieci firmowe (split)'}", f"DNS: {', '.join(d['dns']) or 'bez zmian u klienta'}", f"Domena: {d['domain'] or '–'}",
                 f"Sieci firmowe: {', '.join(d['routes']) or '–'}", f"Przekazywanie i NAT w vpnctl: {'włączone' if d['nat'] == 'on' else 'wyłączone'}"]
-        rows += [f"Własne ustawienia: {cn}: {reach(v)}, DNS {', '.join(v['dns']) or '–'}" for cn, v in d["devices"].items()] + [f"UWAGA: {p}" for p in d["problems"]]
+        rows += [f"Własne ustawienia: {cn}: {reach(v)}, DNS {', '.join(v['dns']) or '–'}" for cn, v in d["devices"].items()] + [f"UWAGA: {p}" for p in d["problems"] + d["warnings"]]
         return "\n".join(rows + ([f"Ponownie połączone urządzenia: {d['reconnected']}"] if d.get("reconnected") else []))
     if what == "settings token-lifetime":
         return f"Token sesji jest ważny {d['token_lifetime']} (wcześniej {d['previous']}). Działa od razu, bez restartu OpenVPN."
@@ -705,7 +708,7 @@ def render(what, d):
 
 
 def checks(rows):
-    return "\n".join(f"{'OK  ' if r['ok'] else 'BŁĄD'}  {r['check']}" + (f": {r['info']}" if r["info"] else "") for r in rows)
+    return "\n".join(f"{'BŁĄD ' if not r['ok'] else 'UWAGA' if r.get('warning') else 'OK   '}  {r['check']}" + (f": {r['info']}" if r["info"] else "") for r in rows)
 
 
 def failure(e):

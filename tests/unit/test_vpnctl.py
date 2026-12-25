@@ -451,10 +451,16 @@ class FakeSystem(network.System):
         self.forward.parent.mkdir(parents=True)
         self.forward.write_text("0\n")
         self.table, self.foreign, self.broken = None, {}, False
+        self.routes = {"default": {"gateway": "10.0.0.1", "dev": "eth0"}}  # adres: odpowiedź ip route get, brak oznacza brak trasy
+
+    LAN = {"dev": "eth1", "prefsrc": "10.20.0.2"}
 
     def run(self, *a, data=None, ok=False):
         if self.broken and a[0] == "nft" and "-f" in a:
             raise VpnctlError("nft: błąd", 5)
+        if a[0] == "ip":
+            r = self.routes.get(a[-1])
+            return subprocess.CompletedProcess(a, 0 if r else 2, json.dumps([r]) if r else "", "")
         if a[:2] == ("systemctl", "restart") or a[:2] == ("nft", "-f"):
             self.table = self.nft.read_text()
             self.forward.write_text("1\n")
@@ -613,6 +619,46 @@ class Network(Base):
         self.assertTrue(any("samodzielnie" in n for n in notes))
         self.assertEqual(self.o.network_set(traffic="full")["nat"], "off")
         self.assertIsNone(self.sys.table)
+
+    def test_checks_without_own_nat(self):
+        """nat=off: kontrola mówi o przekazywaniu, maskaradzie i trasach, ale niczego nie uznaje za błąd programu."""
+        self.assertEqual(self.o.gateway_warnings(), [])
+        self.assertIn("niepotrzebne", self.o.gateway_check()["gateway"][1][0])
+        self.o.network_set(nat="off")
+        self.sys.routes["10.20.0.1"] = self.sys.LAN
+        r = self.o.network_set(routes=self.net("10.20.0.0/16"))
+        self.assertEqual((r["problems"], len(r["warnings"])), ([], 1))
+        self.assertIn("przekazywanie pakietów na serwerze jest wyłączone", r["warnings"][0])
+        self.sys.forward.write_text("1\n")
+        self.assertEqual(self.o.gateway_warnings(), [])
+        self.assertIn("nie widać maskarady", self.o.gateway_check()["gateway"][1][1])
+
+        def rule(src, action):
+            m = {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": {"prefix": {"addr": src, "len": 24}}}}
+            return {"nftables": [{"rule": {"family": "ip", "table": "nat", "chain": "POSTROUTING", "expr": [m, action]}}]}
+        for src, action, found in (("172.17.0.0", {"masquerade": None}, False), ("10.203.47.0", {"masquerade": None}, True),
+                                   ("10.203.47.0", {"xt": {"type": "target", "name": "MASQUERADE"}}, True), ("10.203.47.0", {"accept": None}, False)):
+            self.assertIs(network.has_masquerade(rule(src, action), self.cfg.subnet), found, (src, action))
+        self.sys.foreign = rule("10.203.47.0", {"masquerade": None})
+        self.assertIn("widać maskaradę", self.o.gateway_check()["gateway"][1][1])
+
+    def test_routes_of_server(self):
+        """Własne sieci urządzeń też się liczą. Zablokowane urządzenie już nie."""
+        self.sys.routes["10.20.0.1"] = self.sys.LAN
+        self.o.network_set(routes=self.net("10.20.0.0/16"), dns=self.net("10.20.0.53"))
+        self.assertEqual(self.o.gateway_check()["routes"], ([], ["10.20.0.0/16 przez eth1"]))
+        r = self.o.network_set(device="ewa-tel", own={"routes": self.net("10.30.0.0/16")})
+        self.assertEqual((r["problems"], len(r["warnings"])), ([], 1))
+        self.assertIn("nie ma trasy do 10.30.0.0/16", r["warnings"][0])
+        data = monitor.collect(self.cfg, self.p, self.reg, self.ca, active=lambda u: True, failed=lambda u: False, errors=dict, gateway=self.o.gateway_problems, network=self.o.gateway_warnings)
+        self.assertEqual([(p["level"], p["code"]) for p in data["problems"]], [("warning", "network")])
+        self.sys.routes["10.30.0.1"] = {"gateway": "10.0.0.1", "dev": "eth0", "prefsrc": "10.0.0.5"}
+        self.assertEqual(self.o.gateway_warnings(), [])
+        self.assertIn("bramę domyślną", self.o.gateway_check()["routes"][1][1])
+        self.sys.routes["10.30.0.1"]["prefsrc"] = "8.8.8.8"
+        self.assertIn("prosto do internetu", self.o.gateway_warnings()[0])
+        self.o.device_disable("ewa-tel")
+        self.assertEqual(self.o.gateway_warnings(), [])
 
     def test_bad_values(self):
         for kw in ({"dns": self.net("127.0.0.1")}, {"dns": self.net("10.203.47.9")}, {"domain": 'x" y'}, {"domain": "a..b"}, {"routes": self.net("10.203.0.0/16")}, {"routes": self.net("0.0.0.0/0")}):

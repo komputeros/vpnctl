@@ -100,6 +100,8 @@ sudo vpnctl network set --dns none --domain none
 
 Pilnuje tego serwer. Zmiany na laptopie nic nie dadzą.
 
+Przekazywanie pakietów i maskaradę włącza sam vpnctl. [Jak to sprawdzić i co jeszcze jest ustawione](USTAWIENIA-SERWERA.md).
+
 ### Konflikt z siecią domową
 
 Firma i dom pracownika mają tę samą sieć, np. `192.168.1.0/24`? Wtedy pracownik nie dotrze do części firmy. Pomaga tylko zmiana adresów w firmie, np. na `10.83.0.0/16`.
@@ -373,7 +375,7 @@ sudo ufw route allow in on tun-vpnctl
 
 ## Uprawnienia, dla dociekliwych
 
-Prawa do plików sprawdza za Ciebie `audit`:
+Pełna lista plików, kont i usług: [Co i gdzie powstaje](PLIKI.md). Prawa do plików sprawdza za Ciebie `audit`:
 
 🖥️ **Serwer**:
 

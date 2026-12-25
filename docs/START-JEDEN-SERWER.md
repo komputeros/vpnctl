@@ -41,7 +41,7 @@ Pierwsze polecenie wykonujesz tylko raz i pyta ono trzy razy o to samo, nowe has
 
 ```bash
 cd dist
-scp release.pub vpnctl-0.6.0.tar.gz jan@vpn.firma.pl:
+scp release.pub vpnctl-0.6.1.tar.gz jan@vpn.firma.pl:
 ```
 
 ## 3. Zainstaluj potrzebne programy
@@ -59,11 +59,11 @@ sudo apt install -y libpam-google-authenticator qrencode
 🖥️ **Serwer**:
 
 ```bash
-sudo tar -C /root --no-same-owner -xzf vpnctl-0.6.0.tar.gz
+sudo tar -C /root --no-same-owner -xzf vpnctl-0.6.1.tar.gz
 ```
 
 ```bash
-sudo python3 -I /root/vpnctl-0.6.0/install.py install \
+sudo python3 -I /root/vpnctl-0.6.1/install.py install \
   --remote vpn.firma.pl \
   --ca local \
   --release-key release.pub

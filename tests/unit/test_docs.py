@@ -47,6 +47,19 @@ def anchors(text):
 
 
 class Docs(unittest.TestCase):
+    def test_files(self):
+        """PLIKI.md wymienia każdą ścieżkę, którą zna program i instalator."""
+        code = (ROOT / "src/vpnctl/config.py").read_text() + (ROOT / "src/vpnctl/setup.py").read_text()
+        paths = {"/" + x for x in re.findall(r'"((?:etc|var|run)/[a-zA-Z0-9_./-]+)"', code)}
+        install = (ROOT / "install.py").read_text()
+        paths |= set(re.findall(r'Path\("(/(?:etc|usr|opt)/[^"]+)"\)', install))
+        paths -= {"/etc/openvpn/vpnctl-policy/devices", "/etc/openvpn/vpnctl-policy/users"}  # opisane przy katalogu nadrzędnym
+        self.assertGreater(len(paths), 20)
+        names = {f.name for f in (ROOT / "runtime/system").glob("vpnctl-*")} | {"vpn-svc", "vpn-auth", "vpnctl-monitor"}
+        text = TEXT["PLIKI.md"]
+        self.assertEqual([], sorted(p for p in paths if not re.search(rf"`{re.escape(p)}[/`]", text) and f"{p}/" not in text))
+        self.assertEqual([], sorted(n for n in names if f"`{n}`" not in text))
+
     def test_commands(self):
         have, want = {}, commands(cli.parser())
         for words, options in rows("POLECENIA.md", "vpnctl").items():

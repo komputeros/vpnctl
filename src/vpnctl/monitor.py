@@ -29,7 +29,7 @@ def auth_errors():
     return dict(collections.Counter(re.findall(r"^decision=deny reason=([a-z_]+)", p.stdout, re.M)))
 
 
-def collect(cfg, paths, reg, ca, active=lambda u: systemctl("is-active", "--quiet", u), failed=lambda u: systemctl("is-failed", "--quiet", u), errors=auth_errors, gateway=lambda: []):
+def collect(cfg, paths, reg, ca, active=lambda u: systemctl("is-active", "--quiet", u), failed=lambda u: systemctl("is-failed", "--quiet", u), errors=auth_errors, gateway=lambda: [], network=lambda: []):
     out, problems = {"schema": 1, "generated_at": now()}, []
     add = lambda level, code, text: problems.append({"level": level, "code": code, "message": text})
 
@@ -80,6 +80,8 @@ def collect(cfg, paths, reg, ca, active=lambda u: systemctl("is-active", "--quie
     out["gateway"] = cfg.nat == "on"
     for text in gateway():
         add("critical", "gateway", text)
+    for text in network():
+        add("warning", "network", text)
     out["auth_errors"] = errors()
     out["ok"], out["problems"] = not problems, problems
     return out

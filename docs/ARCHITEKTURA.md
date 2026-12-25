@@ -1,6 +1,6 @@
 # Architektura
 
-Jak zbudowany jest vpnctl 0.6.0 i dlaczego działa tak, a nie inaczej. Dla osób, które oceniają bezpieczeństwo, utrzymują serwer albo zmieniają kod.
+Jak zbudowany jest vpnctl 0.6.1 i dlaczego działa tak, a nie inaczej. Dla osób, które oceniają bezpieczeństwo, utrzymują serwer albo zmieniają kod.
 
 Uzasadnienia decyzji są w osobnych dokumentach: [logowanie](ADR-001-auth.md), [CA, TOTP i wydania](ADR-002-ca-i-wydania.md), [sieć](ADR-003-siec.md). Tu jest obraz całości.
 
@@ -157,7 +157,9 @@ flowchart TB
 - Pakiety z zewnątrz trafiają do klienta tylko jako odpowiedź na jego połączenie.
 - Adresu źródłowego nie da się podszyć: OpenVPN odrzuca pakiety z adresem innym niż przydzielony urządzeniu.
 
-Wszystko to obowiązuje, gdy bramę prowadzi vpnctl (`nat = on`). Przy `--nat off` zostają tylko trasy po stronie klienta, a dostęp ogranicza zapora administratora.
+Wszystko to obowiązuje, gdy bramę prowadzi vpnctl (`nat = on`). Przy `--nat off` zostają tylko trasy po stronie klienta, a dostęp ogranicza zapora administratora. `doctor` nadal sprawdza wtedy przekazywanie, maskaradę i trasy serwera.
+
+Wszystkie ustawienia OpenVPN z uzasadnieniem: [Ustawienia serwera](USTAWIENIA-SERWERA.md).
 
 Tak wygląda tablica dla trzech urządzeń: `split` z siecią A, `full` i `split` z siecią B:
 
@@ -211,7 +213,7 @@ Osobna CA trzyma swój stan w `state.json` obok klucza: wydane certyfikaty, unie
 
 Instalator zakłada dwa konta bez hasła i powłoki. Na `vpn-svc` działa OpenVPN, na `vpn-auth` sprawdzanie logowania. Żadne nie czyta bazy ani kluczy, a `vpn-svc` także haseł i sekretów TOTP. Do tego dochodzi grupa `vpnctl-monitor`, która może czytać wynik kontroli stanu. Najważniejsze prawa są [na liście](WDROZENIE.md#uprawnienia-dla-dociekliwych), a wszystkich pilnuje `audit`.
 
-Podział plików według tego, skąd pochodzą:
+Pełny spis z opisem każdego pliku: [Co i gdzie powstaje](PLIKI.md). Podział według tego, skąd pochodzą:
 
 | Rodzaj | Pliki | Ręczna zmiana |
 |---|---|---|

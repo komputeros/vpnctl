@@ -722,7 +722,7 @@ class Operations:
         c, own = self.cfg, network.own(self.reg)
         out = {"traffic": c.traffic, "dns": [str(x) for x in c.dns], "domain": c.domain, "routes": [str(x) for x in c.routes], "nat": c.nat or "off",
                "devices": {d["cn"]: network.describe(c, own[d["id"]]) for d in self.reg.devices() if d["id"] in own}}
-        return out | {"problems": self.gateway_problems()}
+        return out | {"problems": self.gateway_problems(), "warnings": self.gateway_warnings()}
 
     def _ruleset(self):
         return network.ruleset(self.cfg, self.reg.devices(), network.own(self.reg))
@@ -736,6 +736,18 @@ class Operations:
 
     def gateway_problems(self):
         return self.system.problems(self._ruleset(), network.tun(self.cfg)) if self.cfg.nat == "on" else []
+
+    def gateway_check(self):
+        """Sieć oczami serwera, niezależnie od tego, kto prowadzi NAT. Tylko czyta. Zwraca opis bramy, opis tras i ostrzeżenia dla obu."""
+        needed, nets = network.targets(self.cfg, self.reg.devices(), network.own(self.reg))
+        if self.cfg.nat == "on":
+            gate = [], ["przekazywanie włączone, maskarada załadowana, wróci po restarcie serwera"]
+        else:
+            gate = self.system.outside(self.cfg) if needed else ([], ["wyłączone i niepotrzebne, nikt nie ma dostępu do sieci za serwerem"])
+        return {"gateway": gate, "routes": self.system.reachable(nets) if nets else ([], [])}
+
+    def gateway_warnings(self):
+        return [w for warn, _ in self.gateway_check().values() for w in warn]
 
     def network_plan(self, device=None, own=None, reset=False, fresh=None, **new):
         """Sprawdza zmianę i opisuje jej skutki. Niczego nie zmienia.
@@ -822,7 +834,7 @@ class Operations:
 
     def device_network(self, cn):
         d = self.reg.device(cn)
-        return {"cn": cn, "ip": d["ip"], **network.describe(self.cfg, network.own(self.reg).get(d["id"], {})), "enforced": self.cfg.nat == "on", "problems": self.gateway_problems()}
+        return {"cn": cn, "ip": d["ip"], **network.describe(self.cfg, network.own(self.reg).get(d["id"], {})), "enforced": self.cfg.nat == "on", "problems": self.gateway_problems(), "warnings": self.gateway_warnings()}
 
     def network_apply(self):
         """Ustawienia z pliku konfiguracyjnego, także po ręcznej zmianie albo aktualizacji programu."""
