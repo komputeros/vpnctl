@@ -20,7 +20,7 @@ from vpnlab import BASE, REPO, Lab, LabError, parallel, run
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--id")
-ap.add_argument("--part", choices=("all", "base", "devices", "nat"), default="all", help="base: ustawienia wspólne, devices: trzech różnych klientów naraz, nat: cudza maskarada i doctor")
+ap.add_argument("--part", choices=("all", "base", "devices", "nat", "zapory"), default="all", help="base: ustawienia wspólne, devices: trzech różnych klientów naraz, nat: cudza maskarada i doctor, zapory: firewalld i Docker, doinstalowuje pakiety")
 args = ap.parse_args()
 lab, t_start = Lab.pick(args.id).exclusive(), time.time()
 VERSION = re.search(r'__version__ = "(.+)"', (REPO / "src/vpnctl/__init__.py").read_text())[1]
@@ -158,7 +158,7 @@ def inst(cmd, code=0, tree="/opt/vpnctl/current"):
 
 
 def setup():
-    roles = BASE if args.part in ("base", "nat") else (*BASE, "c3")
+    roles = BASE if args.part in ("base", "nat", "zapory") else (*BASE, "c3")
     parallel(lab.launch, roles)
     parallel(lab.packages, roles)
     lab.sh("srv", "command -v ufw >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get -qy install ufw >/dev/null; ufw --force reset >/dev/null; ufw --force disable >/dev/null", timeout=200)
@@ -642,6 +642,66 @@ def g_foreign_nat():
     lab.sh("srv", "nft flush ruleset; echo 0 > /proc/sys/net/ipv4/ip_forward")
 
 
+FIREWALLD = """firewall-cmd --permanent --new-zone=vpnctl
+firewall-cmd --permanent --zone=vpnctl --add-interface=tun-vpnctl
+firewall-cmd --permanent --new-policy=vpnctl
+firewall-cmd --permanent --policy=vpnctl --set-target=ACCEPT
+firewall-cmd --permanent --policy=vpnctl --add-ingress-zone=vpnctl
+firewall-cmd --permanent --policy=vpnctl --add-egress-zone=ANY
+firewall-cmd --reload"""
+
+
+def package_in(name):
+    return lab.sh("srv", f"DEBIAN_FRONTEND=noninteractive apt-get -qy -o DPkg::Lock::Timeout=300 install {name} >/dev/null 2>&1", check=False, timeout=580).returncode == 0
+
+
+def g_firewalld():
+    fresh_start(VERSION)()
+    il.v("add", "anna", "--device=laptop", "--auth=cert")
+    if not package_in("firewalld"):
+        print("NOTE  F03    firewalld się nie instaluje, NOT RUN")
+        return
+    lab.sh("srv", "firewall-cmd -q --permanent --add-port=1194/udp; firewall-cmd -q --permanent --zone=external --change-interface=off0; firewall-cmd -q --reload", timeout=60)
+    h = session()
+    before = foreign()
+    change("anna-laptop", "set", f"--routes={LAN}")
+    a = second(), foreign() == before, clean()
+    rec("F03", a == (False, True, True) and "firewalld" in doctor()[1], "firewalld z maskaradą w strefie: vpnctl nie dodaje drugiej, cudze reguły bez zmian", a)
+    print(f"NOTE  F03    firewalld bez zgody na przekazywanie: klient {'dociera' if fetch('c1', OFFICE) == '10.20.0.1' else 'nie dociera'} do firmy, doctor kod {doctor()[0]}")
+    lab.sh("srv", FIREWALLD, timeout=60)
+    rec("F03", works() and second() is False and doctor()[0] == 0 and clean(), "po dodaniu strefy i polityki firewalld klient dociera do firmy, inna sieć nadal zablokowana")
+    lab.sh("srv", "firewall-cmd -q --permanent --zone=external --remove-masquerade; firewall-cmd -q --reload", timeout=60)
+    code, line = doctor()
+    il.v("network", "apply")
+    rec("F03", code == 4 and "zniknęła" in line and second() is True and works(), "maskarada w strefie wyłączona: BŁĄD, apply dodaje własną, klient dociera")
+    h.stop()
+    lab.sh("srv", "systemctl disable --now firewalld; DEBIAN_FRONTEND=noninteractive apt-get -qy purge firewalld >/dev/null 2>&1; rm -rf /etc/firewalld", timeout=200)
+
+
+def g_docker():
+    go = fresh_start(VERSION)
+    ok = package_in("docker.io") and lab.sh("srv", "systemctl restart docker; sleep 3; systemctl is-active docker && nft list table ip nat | grep -q 172.17", check=False, timeout=90).returncode == 0
+    if not ok:
+        print("NOTE  F03    Docker nie działa w kontenerze, łańcuchy odtworzone ręcznie:", lab.out("srv", "journalctl -u docker -o cat -n 40 | grep -iE 'fail|error' | tail -2", check=False).strip()[-300:])
+        lab.sh("srv", "systemctl disable --now docker docker.socket containerd 2>/dev/null; nft flush ruleset; echo 1 > /proc/sys/net/ipv4/ip_forward; iptables -P FORWARD DROP; iptables -N DOCKER; iptables -N DOCKER-USER; iptables -A FORWARD -j DOCKER-USER; iptables -t nat -N DOCKER; iptables -t nat -A POSTROUTING -s 172.17.0.0/16 ! -o docker0 -j MASQUERADE")
+    go()
+    il.v("add", "anna", "--device=laptop", "--auth=cert")
+    h = session()
+    before = foreign()
+    change("anna-laptop", "set", f"--routes={LAN}")
+    code, line = doctor()
+    a = second(), foreign() == before, code
+    blocked = fetch("c1", OFFICE) != "10.20.0.1"
+    for c in re.findall(r"sudo (iptables -I DOCKER-USER .*?)(?: ;|$)", line):
+        lab.sh("srv", c)
+    b = works(), doctor()[0], clean()
+    rec("F03", (a, blocked, b) == ((True, True, 4), True, (True, 0, True)), f"Docker ({'prawdziwy' if ok else 'łańcuchy'}): własna maskarada, doctor podaje polecenia i po nich klient dociera", (a, blocked, b))
+    h.stop()
+    il.v("network", "reset", "--yes")
+    rec("F06", forward() == "1", f"Docker ({'prawdziwy' if ok else 'łańcuchy'}): network reset zostawia przekazywanie")
+    lab.sh("srv", "systemctl disable --now docker docker.socket 2>/dev/null; DEBIAN_FRONTEND=noninteractive apt-get -qy purge docker.io containerd runc >/dev/null 2>&1; nft flush ruleset; iptables -P FORWARD ACCEPT; echo 0 > /proc/sys/net/ipv4/ip_forward", check=False, timeout=200)
+
+
 def works_plain():
     """Przy nat=off dostępu pilnuje administrator, więc sprawdzamy tylko drogę do firmy."""
     return fetch("c1", OFFICE) == "10.20.0.1"
@@ -670,6 +730,9 @@ with tempfile.TemporaryDirectory(prefix="vpnctl-net-") as tmp:
             g_devices()
         if args.part in ("all", "nat"):
             g_foreign_nat()
+        if args.part == "zapory":
+            g_firewalld()
+            g_docker()
         lab.sh("srv", "ip link del off0; kill $(cat /run/world.pid)", check=False)
     except (LabError, subprocess.SubprocessError, KeyError, StopIteration) as e:
         il.errors.append(str(e))
