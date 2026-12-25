@@ -4,7 +4,7 @@
 
 Zmiany w 1.1 (decyzje użytkownika z 24.12.2026): wsparcie aktualnych wydań Ubuntu i Debiana, laboratorium LXD z osobnymi kontenerami serwera i klientów, jeden końcowy test klienta na hoście, doprecyzowany zakres odbioru L2.
 
-Docelowy plik na hoście to `/home/havoc/src/openvpn-scripts/PLAN.md`. Wszystkie ścieżki względne w tym dokumencie odnoszą się do katalogu projektu. Dokument opisuje zadania do wykonania. Nie stanowi potwierdzenia konfiguracji hosta ani wyników testów.
+Docelowy plik na hoście to `PLAN.md` w katalogu repozytorium. Wszystkie ścieżki względne w tym dokumencie odnoszą się do katalogu projektu. Dokument opisuje zadania do wykonania. Nie stanowi potwierdzenia konfiguracji hosta ani wyników testów.
 
 ## 1. Cel i granice zmian
 
@@ -38,7 +38,7 @@ Preferuj jeden port UDP, jedną instancję i wspólną podsieć. Pierwszą decyz
 
 ## 2. Instrukcja rozpoczęcia dla agenta
 
-1. Przeczytaj ten plan, obowiązujące AGENTS.md i istniejące pliki projektu. Potwierdź host, właściciela, ścieżkę i stan Git. Nie usuwaj istniejących zmian. Jeśli projekt nie istnieje, utwórz go jako użytkownik havoc wyłącznie na właściwym hoście. Nie twórz imitacji katalogu użytkownika w obcej maszynie.
+1. Przeczytaj ten plan, obowiązujące AGENTS.md i istniejące pliki projektu. Potwierdź host, właściciela, ścieżkę i stan Git. Nie usuwaj istniejących zmian. Jeśli projekt nie istnieje, utwórz go jako zwykły użytkownik wyłącznie na właściwym hoście. Nie twórz imitacji katalogu użytkownika w obcej maszynie.
 2. Przygotuj `docs/STATUS.md` z datą, wersjami, identyfikatorem zmiany, ostatnim zaliczonym etapem, blokerami i następnym testem. Prowadź tabelę wyników z rozdziału 11. Każdy etap zakończ dowodem wykonania i aktualizacją statusu.
 3. Zacznij od testu OpenVPN z rzeczywistym klientem. Budowa menu, instalatora produkcyjnego i raportów ma sens po rozstrzygnięciu sposobu autoryzacji.
 4. Prace nad kodem prowadź w repozytorium hosta. Zmiany w LXC odtwarzaj przez ponowne wdrożenie artefaktu. Każdą doraźną poprawkę w kontenerze odtwórz w źródłach i potwierdź na czystej instalacji.
@@ -56,7 +56,7 @@ hostname
 id
 cat /etc/os-release
 uname -r
-cd /home/havoc/src/openvpn-scripts
+cd ~/src/vpnctl
 pwd -P
 git status --short --branch
 for tool in incus lxc lxc-start lxc-create lxc-ls pct openvpn ip nft wg; do
