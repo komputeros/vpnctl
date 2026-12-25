@@ -48,3 +48,7 @@ sudo vpnctl user remove anna
 ## Czy to gotowe?
 
 Do prób i małego pilotażu tak. Wersja 0.6.1 przeszła testy na Ubuntu 24.04, Ubuntu 26.04 i Debianie 13, ale tylko w kontenerach. Aplikacji OpenVPN Connect i pracy na prawdziwym serwerze jeszcze nie sprawdziliśmy.
+
+## Licencja
+
+[MIT](LICENSE): możesz używać, zmieniać i rozpowszechniać program, także komercyjnie. Zachowaj informację o licencji. Program jest bez gwarancji.
