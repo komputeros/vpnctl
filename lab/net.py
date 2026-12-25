@@ -670,7 +670,12 @@ def package_in(name):
     return lab.sh("srv", f"DEBIAN_FRONTEND=noninteractive apt-get -qy -o DPkg::Lock::Timeout=300 install {name} >/dev/null 2>&1", check=False, timeout=580).returncode == 0
 
 
+def no_firewalld():
+    lab.sh("srv", "systemctl disable --now firewalld 2>/dev/null; DEBIAN_FRONTEND=noninteractive apt-get -qy purge firewalld >/dev/null 2>&1; rm -rf /etc/firewalld", check=False, timeout=200)
+
+
 def g_firewalld():
+    no_firewalld()  # po przerwanym przebiegu zostałaby stara zgoda
     go = fresh_start(PREV_VERSION, f"--route {LAN}")
     if not package_in("firewalld"):
         print("NOTE  F03    firewalld się nie instaluje, NOT RUN")
@@ -731,7 +736,7 @@ def g_firewalld():
     code, line = doctor()
     rec("F12", code == 0 and line.startswith("OK") and works(), "firewalld zatrzymany: bez ostrzeżenia, klient dociera")
     h.stop()
-    lab.sh("srv", "systemctl disable --now firewalld; DEBIAN_FRONTEND=noninteractive apt-get -qy purge firewalld >/dev/null 2>&1; rm -rf /etc/firewalld", timeout=200)
+    no_firewalld()
 
 
 def g_docker():
