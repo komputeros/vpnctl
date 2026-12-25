@@ -21,7 +21,9 @@ Dotyczą tylko ruchu przechodzącego przez serwer z interfejsu VPN i do niego. R
 1. Klient do klienta: odrzucone. Połączenia rozpoczęte z zewnątrz do klientów: odrzucone.
 2. Sieci z `routes`: dozwolone. Wskazane serwery DNS spoza nich: tylko port 53.
 3. Pozostałe adresy prywatne, link-local i specjalne: odrzucone.
-4. Internet: dozwolony tylko wtedy, gdy tryb full ma całość albo choć jedno urządzenie. To reguła wspólna, nie osobna dla urządzenia.
+4. Internet: dozwolony tylko urządzeniom w trybie full.
+
+Od wersji 0.6.0 punkty 2–4 są osobne dla każdego urządzenia, patrz niżej.
 
 ## Ustawienia klienta
 
@@ -32,6 +34,20 @@ Serwer wysyła je z pliku CCD urządzenia, więc istniejące profile się nie zm
 - Tryb full z DNS: także `block-outside-dns` dla Windows. Inne systemy go pomijają.
 - `block-local` nie jest używane, żeby domowe drukarki działały. Oznacza to brak ochrony przed atakami typu TunnelCrack w obcej sieci lokalnej.
 
+## Ustawienia jednego urządzenia
+
+Od wersji 0.6.0, decyzja właściciela projektu: jeden klient ma kierować przez VPN cały ruch, a inny tylko podane sieci.
+
+- Urządzenie może mieć własny tryb, sieci, DNS i domenę. Czego nie ma, to bierze z ustawień wspólnych, także po ich późniejszej zmianie.
+- Zapora rozpoznaje urządzenie po stałym adresie IP. OpenVPN odrzuca pakiety z innym adresem niż przydzielony, więc klient nie może udawać innego urządzenia.
+- W tablicy są tylko urządzenia, które mają teraz dostęp. Adres spoza niej nigdzie nie dotrze. Blokada, usunięcie i zgubienie usuwają adres, a wycofany adres wraca do puli dopiero po sprawdzeniu reguł.
+- Przyznawanie dostępu zaczyna się od zapory, odbieranie od pliku odmowy. Tablica zmienia się w całości albo wcale. Gdy nft zgłosi błąd, zostają stare reguły, a klient nie dostaje nowych ustawień.
+- `audit` porównuje rejestr z plikami CCD, plikiem reguł i tablicą załadowaną w jądrze.
+- Wspólne sieci nadal wysyła konfiguracja serwera. Urządzenie z własną listą usuwa je w CCD przez `push-remove`, dlatego zmiana nie wymaga restartu serwera.
+- Przy `--nat off` vpnctl nie pilnuje dostępu. Program mówi o tym przy zmianie i w `network device`.
+
+Aktualizacja z 0.5.0 zmienia jedno: tam zgoda na internet była wspólna, więc klient split z ręcznie dodaną trasą wychodził do internetu, gdy ktokolwiek miał full. Teraz jest odrzucany.
+
 ## Dane i wycofanie
 
-Format bazy się nie zmienił. Wyjątki urządzeń są w istniejącej tabeli `meta`, a ustawienia domyślne nie trafiają do pliku konfiguracji, żeby rozumiała go wersja 0.4.0. Wycofanie do 0.4.0 odmawia, dopóki działają nowe ustawienia: stara wersja odrzuciłaby logowania z rozszerzonym CCD.
+Format bazy się nie zmienił. Własne ustawienia urządzeń są w istniejącej tabeli `meta`, a ustawienia domyślne nie trafiają do pliku konfiguracji, żeby rozumiała go wersja 0.4.0. Wycofanie do 0.4.0 odmawia, dopóki działają nowe ustawienia: stara wersja odrzuciłaby logowania z rozszerzonym CCD. Wycofanie do 0.5.0 odmawia, dopóki jakieś urządzenie ma własne sieci, DNS albo domenę.

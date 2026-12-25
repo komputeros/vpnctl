@@ -516,30 +516,44 @@ sudo vpnctl doctor
 
 Przy innej zaporze, np. Dockerze, `doctor` pokaże właściwe polecenie.
 
-Cały ruch przez VPN, jeśli go chcesz:
+### Każdy klient inaczej
+
+Powyższe ustawienia są domyślne i dotyczą wszystkich. Każde urządzenie może mieć własne. W tym przykładzie Anna ma cały ruch przez VPN, a Piotr tylko jedną, wskazaną sieć:
 
 **SERWER, administrator**
 
 ```bash
-sudo vpnctl network set --traffic full
-sudo vpnctl network show
+sudo vpnctl network device anna-laptop full
+sudo vpnctl network device piotr-laptop split --routes 10.20.5.0/24 --dns 10.20.5.53
+sudo vpnctl list
 ```
 
-Te same ustawienia są w menu, w pozycji „Sieć”. Można je też podać przy instalacji: `--route`, `--dns`, `--domain`, `--traffic full`.
+Ostatnia kolumna listy pokazuje, dokąd urządzenie dociera i czy to ustawienie jest własne, czy domyślne. Zmiana rozłącza najwyżej to jedno urządzenie. Klient sam łączy się ponownie, z tym samym profilem.
+
+To samo podasz od razu przy dodawaniu, np. `sudo vpnctl add ewa --device laptop --auth cert-pass --traffic full` albo `... --routes 10.20.5.0/24`. Menu pyta o to przy dodawaniu, a późniejsza zmiana jest w pozycji „Sieć jednego urządzenia”.
+
+Serwer pilnuje tych ustawień w zaporze, po stałym adresie urządzenia. Ręczne dodanie trasy na laptopie nic nie daje.
 
 | Potrzeba | Polecenie |
 |---|---|
 | Sprawdzić skutki bez zmian | dodaj `--dry-run` |
-| Inny tryb dla jednego urządzenia | `sudo vpnctl network device anna-laptop split` (`full`, `default`) |
+| Cały ruch przez VPN dla wszystkich bez własnych ustawień | `sudo vpnctl network set --traffic full` |
+| Zobaczyć ustawienia jednego urządzenia | `sudo vpnctl network device anna-laptop` |
+| Przywrócić urządzeniu ustawienia domyślne | `sudo vpnctl network device anna-laptop default` |
+| Przywrócić domyślną tylko listę sieci albo DNS | `sudo vpnctl network device piotr-laptop --routes default` |
 | Usunąć DNS | `sudo vpnctl network set --dns none --domain none` |
 | Własna zapora i NAT zamiast vpnctl | `sudo vpnctl network set --nat off` |
 | Wrócić do ustawień domyślnych | `sudo vpnctl network reset` |
 
-**Co wolno klientom, gdy NAT robi vpnctl:**
+Domyślne sieci, DNS i tryb podasz też przy instalacji: `--route`, `--dns`, `--domain`, `--traffic full`.
 
-- sieci podane w `--routes` w całości, a serwery DNS spoza nich tylko na porcie 53,
-- internet tylko wtedy, gdy ktoś ma tryb `full`,
+**Co wolno urządzeniu, gdy NAT robi vpnctl:**
+
+- jego sieci w całości, a jego serwery DNS spoza nich tylko na porcie 53,
+- internet tylko w trybie `full`,
 - nic więcej: inne sieci prywatne, adresy `169.254.*` i pozostali klienci VPN są zablokowani.
+
+Przy `--nat off` vpnctl niczego nie blokuje. Wtedy ustawienia urządzenia to tylko trasy, a dostęp ogranicza Twoja zapora.
 
 Usługi na samym serwerze, w tym SSH, chroni zapora z kroku 6. Żeby ograniczyć dostęp do konkretnych serwerów, podaj ich adresy zamiast całej sieci, np. `--routes 10.20.0.10/32 10.20.0.15/32`. W firmie wszyscy klienci są widoczni pod adresem serwera VPN.
 
@@ -671,7 +685,7 @@ sudo /opt/vpnctl/current/install.py rollback
 sudo vpnctl audit
 ```
 
-Wycofanie zmienia tylko program. Blokady i unieważnienia założone po aktualizacji zostają. Jeśli nowa wersja zmieniła format bazy, wycofanie odmówi i niczego nie zmieni. Do 0.4.0 wrócisz dopiero po `sudo vpnctl network reset`, bo ta wersja nie zna ustawień z kroku 9.
+Wycofanie zmienia tylko program. Blokady i unieważnienia założone po aktualizacji zostają. Jeśli nowa wersja zmieniła format bazy, wycofanie odmówi i niczego nie zmieni. Do 0.4.0 wrócisz dopiero po `sudo vpnctl network reset`, bo ta wersja nie zna ustawień z kroku 9. Do 0.5.0 wrócisz, gdy żadne urządzenie nie ma własnych sieci ani DNS.
 
 W wariancie osobnym nową paczkę rozpakuj też na maszynie CA, po sprawdzeniu podpisu jak w kroku 3. Katalog `~/vpnctl-ca` zostaje bez zmian.
 

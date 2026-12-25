@@ -4,7 +4,7 @@ Zarządzanie klientami OpenVPN Community: urządzenia, stałe adresy, cztery met
 
 CA działa na osobnej maszynie (zalecane) albo na serwerze VPN. Wariant wybierasz przy instalacji.
 
-Przez VPN może iść ruch do sieci firmowych albo cały ruch. Serwer przekazuje klientom DNS, a przekazywanie pakietów i NAT vpnctl ustawia sam: `vpnctl network set --help`.
+Przez VPN może iść ruch do sieci firmowych albo cały ruch. Serwer przekazuje klientom DNS, a przekazywanie pakietów i NAT vpnctl ustawia sam: `vpnctl network set --help`. Każde urządzenie może mieć własny tryb, sieci i DNS: `vpnctl network device --help`.
 
 **Program sprawdzono w kontenerach.** Nadaje się do wypróbowania i pilotażu. Wyniki testów i otwarte decyzje: [docs/STATUS.md](docs/STATUS.md). Projekt: [logowanie](docs/ADR-001-auth.md), [CA, TOTP i wydania](docs/ADR-002-ca-i-wydania.md), [sieć](docs/ADR-003-siec.md). Plan: [PLAN.md](PLAN.md).
 

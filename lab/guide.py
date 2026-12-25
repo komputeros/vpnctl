@@ -206,13 +206,15 @@ def main():
             ok = ok and "anna-laptop" in out
         if "check --remote" in text:
             ok = ok and "OK     Można instalować." in out
+        if "network device piotr-laptop" in text:
+            ok = ok and re.search(r"anna-laptop .* cały ruch \(własne\)", out) and re.search(r"piotr-laptop .* 10\.20\.5\.0/24 \(własne\)", out)
         if "ufw status" in text:
             state["ufw"] = "Status: active" in out
         say(ok, name, out)
         if text == "sudo vpnctl sessions":
             os.write(client.fd, b"\x03")
             time.sleep(7)
-        if title.startswith("9.") and "--traffic full" in text:
+        if "network device anna-laptop full" in text:
             relogin(lab, "klient w trybie full: prawdziwy internet przez VPN, z włączonym ufw", "ip route get 9.9.9.9 | grep -q tun && timeout 8 bash -c ': < /dev/tcp/deb.debian.org/80'")
         if title.startswith("10.") and "doctor" in text:  # „Połącz klienta jeszcze raz”
             relogin(lab, "klient łączy się po restarcie serwera, przy włączonej zaporze")
