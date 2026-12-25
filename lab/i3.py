@@ -306,6 +306,8 @@ def g_upgrade():
     rec("S06", hp["max_przerwa_s"] < 1, "trwająca sesja bez przerwy przez wszystkie zmiany wersji", hp)
     n = lab.out("srv", "ls /opt/vpnctl/releases; ls -A /opt/vpnctl | grep upgrade", check=False).split()
     rec("S06", len(n) == 2, "zostają dwa ostatnie wydania, bez plików roboczych", n)
+    m = lab.out("srv", "stat -c '%U %a' /var/lib/vpnctl/backup /var/lib/vpnctl/backup/* | sort -u").split("\n")[:-1]
+    rec("S06", m == ["root 600", "root 700"], "kopie bazy sprzed zmian czyta tylko root", m)
     il.allowed("S06", "nowe połączenie po wszystkim", "iza-a", p["a"], {}, ip["iza-a"])
 
 

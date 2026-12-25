@@ -319,6 +319,7 @@ def backup(paths):
     d = paths.db.parent / "backup"
     d.mkdir(mode=0o700, exist_ok=True)
     f = d / f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.db"
+    f.touch(mode=0o600)
     src, dst = sqlite3.connect(paths.db), sqlite3.connect(f)
     with dst:
         src.backup(dst)
