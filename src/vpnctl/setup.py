@@ -16,7 +16,7 @@ LAYOUT = (("etc/vpnctl", 0o700, "root", "root"), ("var/lib/vpnctl", 0o700, "root
           ("var/lib/vpn-auth/totp", 0o700, "vpn-auth", "vpn-auth"), ("run/vpnctl", 0o700, "root", "root"),
           ("run/vpnctl/export", 0o700, "root", "root"), ("run/vpnctl/work", 0o700, "root", "root"))
 
-TEMPLATE = """# Ustawienia vpnctl. Po zmianie [network] lub [server] wygeneruj konfigurację: vpnctl server-config
+TEMPLATE = """# Ustawienia vpnctl. Po ręcznej zmianie: vpnctl network apply (może rozłączyć klientów)
 [network]
 subnet = {c.subnet}
 server_ip = {c.server_ip}
@@ -24,9 +24,9 @@ pool_start = {c.pool[0]}
 pool_end = {c.pool[1]}
 # Adresy, których nie wolno przydzielać, po spacji
 exclude =
-# Sieci dostępne przez VPN, np. 192.168.1.0/24. Klient dostaje tylko trasę, ruch i NAT ustawia administrator
+# Sieci firmowe dostępne przez VPN. To i dns, domain, traffic, nat zmieniaj przez: vpnctl network set
 routes = {routes}
-
+{network}
 [server]
 instance = {c.instance}
 # Publiczny adres lub nazwa serwera wpisywana do profili
@@ -53,7 +53,9 @@ mode = {c.ca}
 
 
 def template(cfg):
-    return TEMPLATE.format(c=cfg, routes=" ".join(map(str, cfg.routes)), life=format_lifetime(cfg.token_seconds))
+    # Wartości domyślnych nie wpisujemy, żeby plik rozumiała też wersja 0.4.0
+    extra = (("traffic", cfg.traffic if cfg.traffic != "split" else ""), ("dns", " ".join(map(str, cfg.dns))), ("domain", cfg.domain), ("nat", cfg.nat))
+    return TEMPLATE.format(network="".join(f"{k} = {v}\n" for k, v in extra if v), c=cfg, routes=" ".join(map(str, cfg.routes)), life=format_lifetime(cfg.token_seconds))
 
 
 def layout(paths):

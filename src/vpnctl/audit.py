@@ -47,7 +47,7 @@ def check(cfg, paths, reg, ca):
             compare(policy.device_path(paths, d["cn"]), policy.device_doc(cfg, d, d["sha256"], d["status"] == "active"), "policy", d["cn"])
             if d["not_after"] <= now():
                 add("certificate_expired", d["cn"], f"Certyfikat wygasł {d['not_after']}.")
-        compare(paths.ccd / d["cn"], policy.ccd_text(cfg, d["ip"]), "ccd", d["cn"])
+        compare(paths.ccd / d["cn"], policy.ccd_text(cfg, reg, d), "ccd", d["cn"])
         for need, p, what in zip(NEEDS[d["mode"]], (credentials.password_path(paths, d["user_id"]), credentials.totp_path(paths, d["user_id"])), ("hasła", "TOTP")):
             if need and not p.exists() and not (what == "TOTP" and credentials.pending_path(paths, d["user_id"]).exists()):
                 add("credential_missing", d["cn"], f"Użytkownik {d['login']} nie ma {what}.")

@@ -6,6 +6,7 @@ from .config import NEEDS, TOKEN_MAX
 
 ALLOWED = {"client", "dev", "proto", "remote", "nobind", "persist-tun", "remote-cert-tls", "verify-x509-name", "tls-version-min",
            "data-ciphers", "auth-nocache", "explicit-exit-notify", "verb", "auth-user-pass", "static-challenge"}
+MARK = "# Wygenerowane przez vpnctl"
 INLINE = ("ca", "cert", "key", "tls-crypt-v2")
 
 
@@ -50,7 +51,7 @@ def validate(text, mode):
 
 def server(cfg):
     routes = "".join(f'push "route {r.network_address} {r.netmask}"\n' for r in cfg.routes)
-    return f"""# Wygenerowane przez vpnctl. Ustawienia zmieniaj w /etc/vpnctl/vpnctl.conf.
+    return f"""{MARK}. Ustawienia zmieniaj w /etc/vpnctl/vpnctl.conf.
 proto udp4
 port {cfg.port}
 dev tun-{cfg.instance[:11]}

@@ -2,6 +2,7 @@
 import json
 
 from .config import remove_file, write_file
+from .network import is_full, pushes
 
 
 def uid(user_id):
@@ -18,8 +19,9 @@ def user_doc(u, enabled):
             "password_version": u["password_version"], "totp_version": u["totp_version"]}
 
 
-def ccd_text(cfg, ip):
-    return f"ifconfig-push {ip} {cfg.subnet.netmask}\n"
+def ccd_text(cfg, reg, dev):
+    """Pierwszy wiersz to adres, który sprawdza vpnctl-authd. Dalej tylko opcje push."""
+    return f"ifconfig-push {dev['ip']} {cfg.subnet.netmask}\n" + "".join(f'push "{x}"\n' for x in pushes(cfg, is_full(cfg, reg, dev["id"])))
 
 
 def device_path(paths, cn):
@@ -38,8 +40,8 @@ def put_user(paths, u, enabled):
     write_file(user_path(paths, u["id"]), json.dumps(user_doc(u, enabled)), 0o640, "root", "vpn-auth")
 
 
-def put_ccd(paths, cfg, cn, ip):
-    write_file(paths.ccd / cn, ccd_text(cfg, ip), 0o640, "root", "vpn-svc")
+def put_ccd(paths, cfg, reg, dev):
+    write_file(paths.ccd / dev["cn"], ccd_text(cfg, reg, dev), 0o640, "root", "vpn-svc")
 
 
 def put_settings(paths, token_seconds):

@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""DNS, cały ruch przez VPN, brama z NAT i izolacja, na prawdziwym serwerze i klientach OpenVPN.
+
+Firma i internet to przestrzeń sieciowa wewnątrz kontenera srv, bez trasy do podsieci VPN: odpowiedzi wracają tylko dzięki NAT.
+Nic nie zmienia się na hoście ani w sieci LXD.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import server
+from i2lab import CA_PASS, OLD, I2Lab
+from vpnlab import BASE, REPO, Lab, LabError, parallel, run
+
+ap = argparse.ArgumentParser(description=__doc__)
+ap.add_argument("--id")
+args = ap.parse_args()
+lab, t_start = Lab.pick(args.id).exclusive(), time.time()
+VERSION = re.search(r'__version__ = "(.+)"', (REPO / "src/vpnctl/__init__.py").read_text())[1]
+OLD_REV, OLD_VERSION = "698324b", "0.4.0"
+OFFICE, OFFICE_DNS, OTHER, INTERNET, METADATA = "10.20.0.10", "10.20.0.53", "192.168.77.2", "203.0.113.10", "169.254.169.254"
+V6 = f"2001:db8:{lab.id[:4]}:99::1"
+
+# Odpowiada adresem, z którego przyszło połączenie. DNS zna jedną nazwę.
+WORLD = f'''
+import socket, threading
+def tcp():
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", 80)); s.listen()
+    while True:
+        c, a = s.accept(); c.sendall(a[0].encode()); c.close()
+threading.Thread(target=tcp).start()
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("{OFFICE_DNS}", 53))
+while True:
+    q, a = u.recvfrom(512)
+    end = q.index(b"\\0", 12) + 5
+    known, is_a = b"\\3www\\5firma\\3lan" in q.lower(), q[end-4:end-2] == b"\\0\\1"
+    ans = b"\\xc0\\x0c\\0\\1\\0\\1\\0\\0\\0\\5\\0\\4" + socket.inet_aton("{OFFICE}") if known and is_a else b""
+    u.sendto(q[:2] + (b"\\x81\\x80" if known else b"\\x81\\x83") + b"\\0\\1" + (b"\\0\\1" if ans else b"\\0\\0") + b"\\0\\0\\0\\0" + q[12:end] + ans, a)
+'''
+WORLD_UP = f"""set -e
+[ -f /run/world.pid ] && kill $(cat /run/world.pid) 2>/dev/null || true
+ip link del off0 2>/dev/null || true
+unshare -n sleep infinity & echo $! > /run/world.pid
+sleep .3; P=$(cat /run/world.pid)
+ip link add off0 type veth peer name off1 netns $P
+for a in 10.20.0.1/16 192.168.77.1/24 203.0.113.1/24 169.254.169.1/24; do ip addr add $a dev off0; done
+ip link set off0 up
+for a in {OFFICE}/16 {OFFICE_DNS}/16 {OTHER}/24 {INTERNET}/24 {METADATA}/24; do nsenter -t $P -n ip addr add $a dev off1; done
+nsenter -t $P -n ip link set off1 up; nsenter -t $P -n ip link set lo up
+nsenter -t $P -n python3 /root/world.py >/dev/null 2>&1 &
+sleep .5"""
+
+
+def package(tmp, rev, bump=None):
+    """Podpisana paczka z podanej wersji repozytorium."""
+    env = os.environ | {"VPNCTL_RELEASE_DIR": f"{tmp}/key", "VPNCTL_RELEASE_PASS": f"{tmp}/pass"}
+    src = Path(tmp, "src")
+    if not src.exists():
+        Path(tmp, "pass").write_text("hasło klucza wydań\n")
+        run(["git", "clone", "-q", REPO, src])
+        subprocess.run(["./release.sh", "key"], cwd=src, env=env, check=True, capture_output=True)
+    run(["git", "-C", src, "checkout", "-q", rev])
+    subprocess.run(["./release.sh"], cwd=src, env=env, check=True, capture_output=True)
+    v = re.search(r'__version__ = "(.+)"', (src / "src/vpnctl/__init__.py").read_text())[1]
+    p = src / f"dist/vpnctl-{v}.tar.gz"
+    return p.name, p.read_bytes(), Path(f"{p}.sig").read_bytes()
+
+
+def put(role, path, body, mode=0o600):
+    lab.push(role, {path: (body, "root", "root", mode)})
+
+
+def rec(tid, ok, what, ev=""):
+    return il.record(tid, ok, what, ev)
+
+
+def fetch(role, ip, port=80, timeout=2):
+    """Adres, z którego cel zobaczył klienta, albo rodzaj błędu."""
+    return lab.out(role, f"""python3 - <<'X'
+import socket
+try:
+    s = socket.create_connection(("{ip}", {port}), {timeout}); print(s.recv(64).decode() or "pusto")
+except OSError as e: print(type(e).__name__)
+X""").strip()
+
+
+def dns(role, name="www.firma.lan"):
+    return lab.out(role, f"""python3 - <<'X'
+import socket
+q = b"\\x12\\x34\\1\\0\\0\\1\\0\\0\\0\\0\\0\\0" + b"".join(bytes([len(x)]) + x.encode() for x in "{name}".split(".")) + b"\\0\\0\\1\\0\\1"
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(2)
+try: s.sendto(q, ("{OFFICE_DNS}", 53)); print(socket.inet_ntoa(s.recv(512)[-4:]))
+except OSError as e: print(type(e).__name__)
+X""").strip()
+
+
+def ping(role, ip, six=False):
+    return lab.sh(role, f"ping {'-6 ' if six else ''}-c2 -i0.3 -W1 {ip} >/dev/null 2>&1", check=False).returncode == 0
+
+
+def dev(role, ip):
+    m = re.search(r"dev (\S+)", lab.out(role, f"ip route get {ip} 2>&1", check=False))
+    return m[1] if m else "brak"
+
+
+def back(cn, since, timeout=30):
+    """Czeka, aż sesja powstanie po chwili since. Klient sam łączy się ponownie."""
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            if any(s["cn"] == cn and s["since"] >= since for s in il.v("sessions")):
+                time.sleep(2)  # trasy po stronie klienta
+                return True
+        except LabError:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def change(cn, *argv, **kw):
+    t = int(lab.out("srv", "date +%s"))
+    r = il.v("network", *argv, "--yes", **kw)
+    return r, back(cn, t)
+
+
+def foreign():
+    """Reguły innych właścicieli, bez liczników i naszej tablicy."""
+    t = lab.out("srv", "nft -s list ruleset")
+    return re.sub(r"table inet vpnctl \{.*?\n\}\n", "", t, flags=re.S)
+
+
+def own():
+    return (lab.sh("srv", "nft list table inet vpnctl", check=False).returncode == 0, lab.out("srv", "cat /proc/sys/net/ipv4/ip_forward").strip(),
+            lab.out("srv", "ls /etc/vpnctl/network.* 2>/dev/null", check=False).split(), lab.out("srv", "systemctl is-enabled vpnctl-network.service", check=False).strip())
+
+
+OFF = (False, "0", [], "disabled")
+
+
+def inst(cmd, code=0, tree="/opt/vpnctl/current"):
+    p = lab.sh("srv", f"python3 -I {tree}/install.py {cmd}", check=False, timeout=120)
+    if code is not None and p.returncode != code:
+        raise LabError(f"install.py {cmd}: kod {p.returncode} zamiast {code}: {(p.stdout + p.stderr).decode()[-600:]}")
+    return p.returncode, (p.stdout + p.stderr).decode()
+
+
+def setup():
+    parallel(lab.launch, BASE)
+    parallel(lab.packages, BASE)
+    lab.sh("srv", "command -v ufw >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get -qy install ufw >/dev/null; ufw --force reset >/dev/null; ufw --force disable >/dev/null", timeout=200)
+    lab.sh("srv", "set -e\n" + OLD + "nft flush ruleset; echo 0 > /proc/sys/net/ipv4/ip_forward; systemctl disable --now nftables 2>/dev/null || true; rm -rf /root/*.gz /root/*.sig")
+    for r in ("c1", "c2"):
+        put(r, "/usr/local/sbin/labclient", (REPO / "lab/labclient.py").read_text(), 0o755)
+        lab.sh(r, "rm -f /run/vpnctl-stop-*; sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0")
+    put("srv", "/root/world.py", WORLD), put("srv", "/root/ca.pass", CA_PASS + "\n"), put("srv", "/root/release.pub", pub)
+    lab.sh("srv", WORLD_UP)
+    # Obce reguły, które muszą zostać nietknięte
+    lab.sh("srv", "nft add table inet obca; nft add chain inet obca wejscie '{ type filter hook input priority 10; policy accept; }'; nft add rule inet obca wejscie tcp dport 2222 accept; nft add table ip obcynat; nft add chain ip obcynat post '{ type nat hook postrouting priority 110; policy accept; }'; nft add rule ip obcynat post ip saddr 172.31.0.0/16 masquerade")
+    # IPv6 poza tunelem: c1 dociera do adresu na c2 przez bramę, jak do internetu
+    ll = lab.out("c2", "ip -6 -o addr show dev eth0 scope link | awk '{split($4,a,\"/\"); print a[1]; exit}'").strip()
+    g = f"2001:db8:{lab.id[:4]}:1::"
+    lab.sh("c2", f"ip -6 addr replace {V6}/128 dev lo; ip -6 addr replace {g}2/64 dev eth0 nodad")
+    lab.sh("c1", f"ip -6 addr replace {g}1/64 dev eth0 nodad; ip -6 route replace 2000::/3 via {ll} dev eth0 metric 5")
+    for n, b, s in rel.values():
+        put("srv", f"/root/{n}", b), put("srv", f"/root/{n}.sig", s)
+    n = rel["old"][0]
+    lab.sh("srv", f"cd /root && rm -rf vpnctl-{OLD_VERSION} && tar --no-same-owner -xzf {n}")
+
+
+def g_upgrade():
+    inst(f"install --remote {il.srv} --ca local --ca-pass-file /root/ca.pass --release-key /root/release.pub --route 10.20.0.0/16", 0, f"/root/vpnctl-{OLD_VERSION}")
+    for u, d in (("anna", "laptop"), ("ewa", "tel")):
+        il.v("add", u, f"--device={d}", "--auth=cert")
+        prof[f"{u}-{d}"] = il.profile(f"{u}-{d}")
+    db = "sqlite3" and "python3 -c \"import sqlite3;d=sqlite3.connect('/var/lib/vpnctl/vpnctl.db');print([list(map(tuple,d.execute('SELECT * FROM '+t))) for t in ('users','devices','certificates','ip_reservations')])\""
+    il.v("device", "disable", "ewa-tel", "--yes")
+    was = lab.out("srv", db), lab.out("srv", "cat /etc/vpnctl/vpnctl.conf /etc/openvpn/ccd/* /etc/openvpn/server/vpnctl.conf")
+    c, o = inst(f"upgrade /root/{rel['new'][0]}")
+    now = lab.out("srv", db), lab.out("srv", "cat /etc/vpnctl/vpnctl.conf /etc/openvpn/ccd/* /etc/openvpn/server/vpnctl.conf")
+    s = il.v("network", "show")
+    rec("N01", was == now and lab.out("srv", "vpnctl --version").split()[-1] == VERSION, f"aktualizacja {OLD_VERSION} → {VERSION}: dane, ustawienia i pliki klientów bez zmian, blokada zostaje")
+    rec("N01", s["traffic"] == "split" and s["nat"] == "off" and own() == OFF, "po aktualizacji nadal split, bez NAT i przekazywania", own())
+    il.v("device", "enable", "ewa-tel")
+    h = il.hold("c1", "anna-laptop", prof["anna-laptop"], {}, seconds=600)
+    rec("N02", dev("c1", OFFICE).startswith("tun") and dev("c1", INTERNET) == "eth0", "split: przez VPN idzie tylko sieć firmowa", f"{dev('c1', OFFICE)}, {dev('c1', INTERNET)}")
+    return h
+
+
+def g_split_dns(h):
+    before = foreign()
+    r, ok = change("anna-laptop", "set", "--dns", OFFICE_DNS, "--domain=firma.lan")
+    rec("N03", ok and r["nat"] == "on" and not r["problems"], "network set: połączony klient sam wraca, ten sam profil", r)
+    rec("N03", fetch("c1", OFFICE) == "10.20.0.1", "sieć firmowa działa bez trasy powrotnej, przez NAT", fetch("c1", OFFICE))
+    rec("N03", dns("c1") == OFFICE and dns("c2") != OFFICE, "firmowy DNS odpowiada przez VPN, a bez VPN jest niedostępny", f"{dns('c1')}, {dns('c2')}")
+    rec("N03", fetch("c1", OTHER) != "192.168.77.1" and dev("c1", INTERNET) == "eth0", "split z DNS: internet nadal poza VPN")
+    rec("N10", foreign() == before, "cudze reguły nftables bez zmian po włączeniu bramy")
+    system_dns("split")
+    return before
+
+
+def system_dns(mode):
+    v = lab.out("c1", "openvpn --version | head -1").split()[1]
+    if tuple(map(int, v.split(".")[:2])) >= (2, 7):
+        a = lab.out("c1", "getent ahostsv4 www.firma.lan | head -1; getent ahostsv4 www | head -1; resolvectl dns; cat /etc/resolv.conf | grep -v '^#'", check=False)
+        rec("N04", a.count(OFFICE + " ") == 2, f"{mode}: klient {v} sam ustawia DNS i domenę w systemie", a.replace("\n", " ; ")[:300])
+    else:
+        print(f"NOTE  N04    klient {v} na Linuksie sam nie ustawia DNS, robi to dopiero skrypt albo NetworkManager")
+
+
+def g_full(h):
+    six = ping("c1", V6, True)
+    r, ok = change("anna-laptop", "set", "--traffic=full")
+    routes = [dev("c1", x) for x in (INTERNET, "8.8.8.8", "200.1.1.1")]
+    rec("N05", ok and all(x.startswith("tun") for x in routes) and fetch("c1", INTERNET) == "203.0.113.1", "full: internet przez serwer, z adresu serwera", f"{routes} {fetch('c1', INTERNET)}")
+    rec("N05", dns("c1") == OFFICE and fetch("c1", OFFICE) == "10.20.0.1", "full: sieć firmowa i DNS działają")
+    rec("N06", six and not ping("c1", V6, True) and dev("c1", V6).startswith("tun"), "full: IPv6 działał poza VPN, a z VPN jest zatrzymany", dev("c1", V6))
+    rec("N07", [fetch("c1", x) for x in (OTHER, METADATA)].count("192.168.77.1") == 0 and all(not re.match(r"\d", fetch("c1", x)) for x in (OTHER, METADATA)),
+        "full: inna sieć prywatna i 169.254.169.254 zablokowane", f"{fetch('c1', OTHER)}, {fetch('c1', METADATA)}")
+    rec("N07", lab.sh("srv", f"python3 -c \"import socket;print(socket.create_connection(('{OTHER}',80),2).recv(20))\"", check=False).returncode == 0, "sam serwer nadal ma do nich dostęp")
+    lab.sh("srv", "nohup python3 -m http.server 8022 >/dev/null 2>&1 & sleep 1")
+    try:
+        rec("N08", all(lab.sh(x, f"python3 -c \"import urllib.request as u;u.urlopen('http://{ip}:8022/world.py',timeout=3)\"", check=False).returncode == 0 for x, ip in (("c2", il.srv), ("c1", "10.203.47.1"))),
+            "połączenia do samego serwera działają, z zewnątrz i z VPN")
+    finally:
+        lab.sh("srv", "pkill -f 'http.server 8022'", check=False)
+    system_dns("full")
+    d = il.hold("c2", "ewa-tel", prof["ewa-tel"], {}, seconds=600)
+    ips = {x["cn"]: x["ip"] for x in il.v("list")}
+    rec("N09", ping("c1", "10.203.47.1") and ping("c2", "10.203.47.1") and not ping("c1", ips["ewa-tel"]) and not ping("c2", ips["anna-laptop"]), "klienci VPN nie widzą siebie nawzajem")
+    t = int(lab.out("srv", "date +%s"))
+    il.v("network", "device", "ewa-tel", "split", "--yes")
+    rec("N11", back("ewa-tel", t) and dev("c2", INTERNET) == "eth0" and dev("c1", INTERNET).startswith("tun"), "wyjątek dla urządzenia: jedno split, reszta full")
+    push = d.stop().get("push", [])
+    rec("N11", not any("redirect" in x or "ipv6" in x for x in push) and f"dhcp-option DNS {OFFICE_DNS}" in push, "urządzenie split nie dostaje opcji full", push)
+    rec("N12", il.v("audit") is not None and il.v("doctor") is not None, "audit i doctor bez uwag przy włączonej bramie")
+
+
+def g_firewalls(h):
+    lab.sh("srv", "nft list ruleset > /root/przed.nft; systemctl restart nftables", timeout=60)
+    time.sleep(1)
+    o = own()
+    rec("N13", o[0] and fetch("c1", INTERNET) == "203.0.113.1", "restart nftables.service czyści reguły, brama wraca sama", o)
+    lab.sh("srv", "systemctl reload nftables"), time.sleep(1)
+    rec("N13", own()[0], "reload nftables.service też")
+    lab.sh("srv", "ufw allow 22/tcp >/dev/null; ufw allow 1194/udp >/dev/null; ufw --force enable", timeout=60)
+    e = il.v("doctor", code=4)
+    msg = next(c["info"] for c in e["checks"] if c["check"].startswith("brama"))
+    rec("N14", "sudo ufw route allow in on tun-vpnctl" in msg and not re.match(r"\d", fetch("c1", INTERNET)), "ufw blokuje przekazywanie, doctor podaje dokładne polecenie", msg)
+    rec("N14", "ufw route allow" in " ".join(il.v("network", "show")["problems"]), "network show też to pokazuje")
+    lab.sh("srv", "ufw route allow in on tun-vpnctl")
+    rec("N14", il.v("doctor") is not None and fetch("c1", INTERNET) == "203.0.113.1" and fetch("c1", OFFICE) == "10.20.0.1", "po tym poleceniu ruch działa z włączonym ufw")
+    rec("N14", not re.match(r"\d", fetch("c1", OTHER)), "blokada innych sieci prywatnych działa mimo zgody w ufw")
+
+
+def g_reboot(h):
+    h.stop()
+    run(["lxc", "restart", f"local:{lab.name('srv')}"], timeout=120)
+    lab.wait_net("srv", 90)
+    for _ in range(60):
+        if lab.sh("srv", "test -S /run/openvpn-server/vpnctl.sock && systemctl is-active -q vpnctl-network", check=False).returncode == 0:
+            break
+        time.sleep(0.5)
+    lab.sh("srv", WORLD_UP)
+    h = il.hold("c1", "anna-laptop", prof["anna-laptop"], {}, seconds=600)
+    time.sleep(2)
+    rec("N15", own()[:2] == (True, "1") and fetch("c1", INTERNET) == "203.0.113.1" and il.v("doctor") is not None, "po restarcie serwera wszystko działa samo, z ufw", own())
+    lab.sh("srv", "ufw --force disable; ufw --force reset >/dev/null")
+    return h
+
+
+def g_off(h):
+    r, ok = change("anna-laptop", "set", "--traffic=split")
+    rec("N16", ok and dev("c1", INTERNET) == "eth0" and fetch("c1", OFFICE) == "10.20.0.1" and ping("c1", V6, True), "powrót do split: internet i IPv6 znów bezpośrednio, sieć firmowa działa")
+    il.v("network", "set", "--traffic=full", "--yes"), time.sleep(8)
+    c, o = inst("rollback", 3)
+    rec("N17", "network reset" in o, f"wycofanie do {OLD_VERSION} odmawia, dopóki działają nowe ustawienia, i podaje polecenie", o.strip()[:160])
+    before = foreign()
+    r, ok = change("anna-laptop", "reset")
+    rec("N16", own() == OFF and foreign() == before, "network reset: bez tablicy, plików i przekazywania, cudze reguły zostają", own())
+    rec("N16", dev("c1", INTERNET) == "eth0" and lab.out("srv", "cat /etc/openvpn/ccd/anna-laptop").count("\n") == 1, "klient wraca do trybu bez VPN dla internetu")
+    inst("rollback")
+    rec("N17", lab.out("srv", "vpnctl --version").split()[-1] == OLD_VERSION and il.v("audit") is not None, f"po reset wycofanie do {OLD_VERSION} działa")
+    inst(f"upgrade /root/{rel['new'][0]}")
+    lab.sh("srv", "echo 1 > /proc/sys/net/ipv4/ip_forward")
+    il.v("network", "set", "--traffic=full", "--yes"), il.v("network", "reset", "--yes")
+    rec("N18", own() == (False, "1", [], "disabled"), "przekazywanie włączone wcześniej przez kogoś innego zostaje", own())
+    lab.sh("srv", "echo 0 > /proc/sys/net/ipv4/ip_forward")
+    h.stop()
+
+
+def g_no_ipv6():
+    il.v("network", "set", "--traffic=full", "--yes")
+    lab.sh("c2", "sysctl -qw net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1")
+    r, _, _ = il.connect("c2", "ewa-tel", prof["ewa-tel"], {})
+    print(f"NOTE  N19    klient Linux z całkiem wyłączonym IPv6 w trybie full: {r['state']} {' / '.join(r.get('log_tail', []))[-300:]}")
+    lab.sh("c2", "sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0")
+
+
+def g_fresh():
+    """Czysta instalacja od razu z full, DNS i siecią firmową."""
+    lab.sh("srv", "vpnctl network reset --yes; nft flush ruleset; echo 0 > /proc/sys/net/ipv4/ip_forward\n" + OLD)
+    n = rel["new"][0]
+    lab.sh("srv", f"cd /root && rm -rf vpnctl-{VERSION} && tar --no-same-owner -xzf {n}")
+    inst(f"install --remote {il.srv} --ca local --ca-pass-file /root/ca.pass --release-key /root/release.pub --route 10.20.0.0/16 --traffic full --dns {OFFICE_DNS} --domain firma.lan", 0, f"/root/vpnctl-{VERSION}")
+    il.v("add", "jan", "--device=pc", "--auth=cert")
+    h = il.hold("c1", "jan-pc", il.profile("jan-pc"), {}, seconds=60)
+    time.sleep(2)
+    rec("N20", fetch("c1", INTERNET) == "203.0.113.1" and dns("c1") == OFFICE and il.v("doctor") is not None and il.v("audit") is not None, "czysta instalacja z --traffic full --dns --route działa od razu")
+    h.stop()
+    il.v("network", "reset", "--yes")
+    lab.sh("srv", "ip link del off0; kill $(cat /run/world.pid)", check=False)
+
+
+prof = {}
+with tempfile.TemporaryDirectory(prefix="vpnctl-net-") as tmp:
+    rel = {"old": package(tmp, OLD_REV), "new": package(tmp, "origin/HEAD")}
+    pub = Path(tmp, "key/release.pub").read_text()
+    il = I2Lab(lab) if all(lab.exists(r) for r in BASE) else None
+    if il is None:
+        parallel(lab.launch, BASE)
+        il = I2Lab(lab)
+    try:
+        setup()
+        il.srv = lab.ip("srv")
+        print("system:", lab.out("srv", ". /etc/os-release; echo $PRETTY_NAME").strip(), "|", lab.out("c1", "openvpn --version | head -1").strip()[:20], f"| przygotowanie {time.time() - t_start:.0f} s", flush=True)
+        h = g_upgrade()
+        g_split_dns(h)
+        g_full(h)
+        g_firewalls(h)
+        h = g_reboot(h)
+        g_off(h)
+        g_no_ipv6()
+        g_fresh()
+    except (LabError, subprocess.SubprocessError, KeyError, StopIteration) as e:
+        il.errors.append(str(e))
+        print("BŁĄD ", type(e).__name__, str(e)[:900], flush=True)
+    lab.sh("c1", f"ip -6 route del 2000::/3 dev eth0 metric 5; touch $(ls /run/vpnctl-stop-* 2>/dev/null)", check=False)
+n = {s: sum(r["status"] == s for r in il.results) for s in ("PASS", "FAIL")}
+print(f"\n{n}, błędy narzędzia: {len(il.errors)}, czas {time.time() - t_start:.0f} s")
+os._exit(1 if n["FAIL"] or il.errors else 0)

@@ -120,6 +120,8 @@ def main():
                                                           stdout=subprocess.PIPE, text=True)
                 elif ln.startswith(">LOG:"):
                     m = ln.split(",", 2)[-1]
+                    if "PUSH: Received control message" in m:
+                        res["push"] = m.split("PUSH_REPLY,", 1)[-1].rstrip("'").split(",")
                     if "Data Channel" in m and "cipher" in m.lower() or "Outgoing Data Channel" in m:
                         ev("klucze kanału danych")
                     if re.search(r"VERIFY ERROR|TLS Error|TLS_ERROR|alert|DCO|Cannot load", m):

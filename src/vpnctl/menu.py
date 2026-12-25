@@ -72,6 +72,25 @@ def token(ops, term):
     return v and ["settings", "token-lifetime", "--", v]
 
 
+def network(ops, term):
+    from .cli import render
+    term.tell("\n" + render("network show", ops.network_show()))
+    what = pick(term, "Zmień", [("Cały ruch przez VPN", "full"), ("Przez VPN tylko sieci firmowe", "split"), ("Serwery DNS dla klientów", "dns"), ("Domena wyszukiwania", "domain"), ("Sieci firmowe", "routes"),
+                                ("Włącz przekazywanie i NAT", "on"), ("Wyłącz przekazywanie i NAT", "off"), ("Inny tryb dla jednego urządzenia", "device"), ("Przywróć ustawienia domyślne", "reset")])
+    if what in ("full", "split"):
+        return ["network", "set", f"--traffic={what}"]
+    if what in ("on", "off"):
+        return ["network", "set", f"--nat={what}"]
+    if what in ("dns", "domain", "routes"):
+        v = term.ask({"dns": "Adresy DNS po spacji", "domain": "Domena, np. firma.lan", "routes": "Sieci po spacji, np. 10.20.0.0/16"}[what] + " (none = usuń, Enter = bez zmian): ")
+        return v and ["network", "set", f"--{what}={v}"]
+    if what == "device":
+        cn = device(ops, term)
+        v = cn and pick(term, "Tryb ruchu", [("Cały ruch przez VPN", "full"), ("Tylko sieci firmowe", "split"), ("Jak dla wszystkich", "default")])
+        return v and ["network", "device", cn, v]
+    return what and ["network", "reset"]
+
+
 def release(ops, term):
     from .ipam import used
     r = [(f"{ip}  {x['cn']}", ip) for ip, x in used(ops.reg).items() if x["state"] == "retired"]
@@ -108,6 +127,7 @@ MENU = [
     ("CA na tym serwerze: podpisz oczekujące i odśwież CRL", fixed("ca", "sign")),
     ("Ważność tokenu sesji", token),
     ("Kontrola spójności", fixed("audit")),
+    ("Sieć: DNS, cały ruch przez VPN, NAT", network),
 ]
 
 

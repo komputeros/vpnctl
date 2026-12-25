@@ -2,6 +2,7 @@
 import argparse
 import getpass
 import hashlib
+import ipaddress
 import json
 import os
 import shutil
@@ -302,7 +303,7 @@ def c_ca_status(a, o, t):
 
 
 def c_monitor(a, o, t):
-    d = monitor.collect(o.cfg, o.paths, o.reg, o.ca)
+    d = monitor.collect(o.cfg, o.paths, o.reg, o.ca, gateway=o.gateway_problems)
     monitor.publish(o.paths, d)
     if not d["ok"]:
         raise VpnctlError(f"Ostrzeżenia: {len(d['problems'])}.", 6, status=d)
@@ -394,6 +395,43 @@ def c_token(a, o, t):
     return o.set_token_lifetime(a.value)
 
 
+def addresses(kind, values, name):
+    """Lista adresów z opcji. Słowo none czyści ustawienie."""
+    if [v.lower() for v in values] == ["none"]:
+        return ()
+    try:
+        return tuple(kind(x) for v in values for x in v.replace(",", " ").split())
+    except ValueError as e:
+        raise VpnctlError(f"{name}: {e}.", 2)
+
+
+def network_change(a, o, t, **kw):
+    cfg, notes = o.network_plan(**kw)
+    if a.dry_run:
+        return {"dry_run": True, "traffic": cfg.traffic, "dns": " ".join(map(str, cfg.dns)) or "bez zmian u klienta", "domain": cfg.domain or "–", "routes": " ".join(map(str, cfg.routes)) or "–",
+                "nat": cfg.nat or "off", "notes": "".join(f"\n    - {n}" for n in notes) or "–"}
+    if notes:
+        t.confirm("\n".join(notes) + "\n", a.yes)
+    return o.network_set(**kw)
+
+
+def c_network_set(a, o, t):
+    new = {}
+    if a.traffic:
+        new["traffic"] = a.traffic
+    if a.dns is not None:
+        new["dns"] = addresses(ipaddress.IPv4Address, a.dns, "--dns")
+    if a.domain is not None:
+        new["domain"] = "" if a.domain.lower() == "none" else a.domain.lower().rstrip(".")
+    if a.routes is not None:
+        new["routes"] = addresses(ipaddress.IPv4Network, a.routes, "--routes")
+    if a.nat:
+        new["nat"] = a.nat
+    if not new:
+        raise VpnctlError("Podaj co zmienić, np. --traffic full. Pomoc: vpnctl network set --help", 2)
+    return network_change(a, o, t, **new)
+
+
 def c_doctor(a, o, t):
     out = []
 
@@ -412,6 +450,9 @@ def c_doctor(a, o, t):
     test("certyfikat serwera", lambda: f"ważny do {pki.inspect((o.paths.certs / 'server.crt').read_bytes())['not_after'][:10]}")
     test("CRL", lambda: f"ważna do {pki_summary(o.paths)['crl_next_update']}" if pki_summary(o.paths)["crl_next_update"] > now() else False)
     test("adres w profilach", lambda: o.cfg.remote or False)
+    if o.cfg.nat == "on":
+        problems = o.gateway_problems()
+        out.append({"check": "brama VPN: przekazywanie i NAT", "ok": not problems, "info": " | ".join(problems)})
     test("wolne miejsce", lambda: shutil.disk_usage(o.paths.state).free > 50 * 2 ** 20)
     for u in (f"openvpn-server@{o.cfg.instance}.service", "vpnctl-authd.socket", "vpnctl-monitor.timer", "vpnctl-export-clean.timer"):
         test(u, lambda u=u: subprocess.run(["systemctl", "is-active", "--quiet", u]).returncode == 0)
@@ -504,6 +545,15 @@ def parser():
     g = group("settings", "ustawienia")
     cmd(g, "show", c_settings_show, "pokaż ustawienia")
     cmd(g, "token-lifetime", c_token, "czas od zalogowania do ponownego pytania o hasło i kod", (("value",), {"metavar": "CZAS", "help": "np. 8h albo 90m"}), write=True, confirm=True)
+    g = group("network", "DNS dla klientów, cały ruch przez VPN, sieci firmowe i NAT")
+    cmd(g, "show", lambda a, o, t: o.network_show(), "pokaż ustawienia sieci")
+    cmd(g, "set", c_network_set, "zmień ustawienia dla wszystkich; profile zostają te same", (("--traffic",), {"choices": ("split", "full"), "help": "split: tylko sieci firmowe, full: cały ruch przez VPN"}),
+        (("--dns",), {"nargs": "+", "metavar": "ADRES", "help": "serwery DNS dla klientów albo none"}), (("--domain",), {"help": "domena wyszukiwania, np. firma.lan, albo none"}),
+        (("--routes",), {"nargs": "+", "metavar": "SIEĆ", "help": "sieci firmowe, np. 10.20.0.0/16, albo none"}),
+        (("--nat",), {"choices": ("on", "off"), "help": "przekazywanie i NAT robi vpnctl; włącza się samo, gdy jest potrzebne, chyba że podasz off"}), write=True, confirm=True)
+    cmd(g, "device", lambda a, o, t: network_change(a, o, t, device=a.cn, value=a.traffic), "inny tryb ruchu dla jednego urządzenia", cn, (("traffic",), {"choices": ("split", "full", "default")}), write=True, confirm=True)
+    cmd(g, "apply", lambda a, o, t: o.network_apply(), "zastosuj ustawienia z pliku jeszcze raz")
+    cmd(g, "reset", lambda a, o, t: network_change(a, o, t, reset=True), "tryb split, bez DNS i NAT; sieci firmowe zostają", write=True, confirm=True)
     g = group("export", "wydane profile")
     cmd(g, "clean", lambda a, o, t: o.clean_exports(a.all), "usuń profile po terminie", (("--all",), {"action": "store_true"}))
     cmd(sub, "server-config", None, "wypisz konfigurację serwera OpenVPN")
@@ -568,6 +618,11 @@ def render(what, d):
         return "Rejestr, pliki, CA i CRL są zgodne."
     if what == "doctor":
         return checks(d["checks"])
+    if what.startswith("network "):
+        rows = [f"Ruch klientów: {'cały przez VPN (full)' if d['traffic'] == 'full' else 'tylko sieci firmowe (split)'}", f"DNS: {', '.join(d['dns']) or 'bez zmian u klienta'}", f"Domena: {d['domain'] or '–'}",
+                f"Sieci firmowe: {', '.join(d['routes']) or '–'}", f"Przekazywanie i NAT w vpnctl: {'włączone' if d['nat'] == 'on' else 'wyłączone'}"]
+        rows += [f"Wyjątek: {cn} {v}" for cn, v in d["devices"].items()] + [f"UWAGA: {p}" for p in d["problems"]]
+        return "\n".join(rows + ([f"Ponownie połączone urządzenia: {d['reconnected']}"] if d.get("reconnected") else []))
     if what == "settings token-lifetime":
         return f"Token sesji jest ważny {d['token_lifetime']} (wcześniej {d['previous']}). Działa od razu, bez restartu OpenVPN."
     if what == "settings show":

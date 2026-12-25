@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE / "src"))
-from vpnctl import VpnctlError, __version__, cli, config, pki, profiles, setup  # noqa: E402
+from vpnctl import VpnctlError, __version__, cli, config, network, pki, profiles, setup  # noqa: E402
 from vpnctl.ca import LocalCA, SeparateCA  # noqa: E402
 from vpnctl.operations import Operations  # noqa: E402
 from vpnctl.registry import MIGRATIONS, Registry  # noqa: E402
@@ -44,9 +44,9 @@ FILES = {"runtime/vpnctl": (Path("/usr/local/sbin/vpnctl"), 0o755), "runtime/vpn
          "runtime/system/openvpn-dropin.conf": (UNITS / "openvpn-server@vpnctl.service.d/vpnctl.conf", 0o644)}
 TIMERS = ("vpnctl-export-clean", "vpnctl-monitor")
 FILES |= {f"runtime/system/{u}": (UNITS / u, 0o644) for u in
-          ("vpnctl-authd.socket", "vpnctl-authd.service", *(f"{t}.{x}" for t in TIMERS for x in ("service", "timer")))}
+          ("vpnctl-authd.socket", "vpnctl-authd.service", network.UNIT, *(f"{t}.{x}" for t in TIMERS for x in ("service", "timer")))}
 AUTHD = ("runtime/vpnctl_authd.py", "runtime/system/vpnctl-authd.service", "runtime/system/vpnctl-authd.socket")  # zmiana wymaga restartu usługi
-SERVER, MARK = "openvpn-server@vpnctl.service", "# Wygenerowane przez vpnctl"
+SERVER, MARK = "openvpn-server@vpnctl.service", profiles.MARK
 
 
 def sh(*a, ok=False):
@@ -98,6 +98,14 @@ def problems(a, paths):
     except (VpnctlError, ValueError) as e:
         bad(str(e))
         return out
+    if cfg.nat == "on":
+        if not shutil.which("nft"):
+            bad("Brak pakietu: apt install nftables")
+        else:
+            for text, cmds in network.System(paths).blockers(network.tun(cfg)):
+                warn(f"{text} Potrzebne polecenie: {' ; '.join(cmds)}")
+    if x := network.home_conflicts(cfg.routes):
+        warn(f"Sieć {', '.join(x)} jest częsta w domach. Klient z taką samą siecią w domu może nie dotrzeć do firmowej.")
     if not a.remote:
         bad("Podaj --remote: publiczny adres lub nazwę serwera, z którą łączą się klienci.")
     if not a.ca:
@@ -131,6 +139,9 @@ def wanted(a):
     c.remote, c.port, c.routes = a.remote, a.port, tuple(ipaddress.IPv4Network(r) for r in a.route)
     if not 1 <= a.port <= 65535 or any(r.overlaps(net) for r in c.routes):
         raise VpnctlError("Nieprawidłowy --port albo --route nakłada się na podsieć VPN.", 2)
+    c.traffic, c.dns, c.domain = a.traffic, tuple(map(ipaddress.IPv4Address, a.dns)), a.domain.lower()
+    c.nat = a.nat or ("on" if network.needs_gateway(c) else "")
+    config.check_network(c)
     return c
 
 
@@ -202,6 +213,11 @@ def switch(a, paths):
     timers = [f"{t}.timer" for t in TIMERS]
     sh("systemctl", "enable", "--now", "vpnctl-authd.socket", *timers)
     sh("systemctl", "restart", *timers)
+    if cfg.nat == "on":  # reguły tej wersji, także po aktualizacji i wycofaniu
+        ops = Operations(cfg, paths, Registry(paths.db, os.environ.get("SUDO_USER") or "root", __version__), None, Sessions(paths.mgmt / f"{cfg.instance}.sock"))
+        with ops.lock():
+            ops._gateway()
+        ops.reg.db.close()
     if notice and sh("systemctl", "is-active", "--quiet", SERVER, ok=True).returncode == 0:
         print(f"UWAGA: konfiguracja OpenVPN się zmieniła. Zastosuj ją, gdy możesz rozłączyć sesje: systemctl restart {SERVER}")
     return cfg, made
@@ -361,6 +377,12 @@ def rollback(a, paths):
     if not old or old == version(OPT / "current"):
         raise VpnctlError("Nie ma poprzedniej wersji.", 3)
     target = RELEASES / old
+    if number(old) < (0, 5, 0):
+        c, db = config.load(paths.config), sqlite3.connect(f"file:{paths.db}?mode=ro", uri=True)
+        own = db.execute("SELECT 1 FROM meta WHERE key LIKE 'traffic:%'").fetchone()
+        db.close()
+        if c.traffic != "split" or c.dns or c.domain or c.nat or own:
+            raise VpnctlError(f"Wersja {old} nie zna ustawień DNS, trybu ruchu i NAT. Najpierw przywróć domyślne: vpnctl network reset. Niczego nie zmieniono.", 3)
     if supports(target) < schema(paths):
         raise VpnctlError(f"Wersja {old} nie zna obecnego formatu bazy, a starszej bazy nie przywracam, bo cofnęłoby to blokady. Niczego nie zmieniono.", 3)
     backup(paths)
@@ -385,6 +407,10 @@ def main():
     p.add_argument("--port", type=int, default=1194)
     p.add_argument("--subnet", default="10.203.47.0/24", help="podsieć VPN, domyślnie %(default)s")
     p.add_argument("--route", action="append", default=[], metavar="SIEĆ", help="sieć dostępna przez VPN, można powtórzyć")
+    p.add_argument("--traffic", choices=("split", "full"), default="split", help="full: cały ruch klientów przez VPN")
+    p.add_argument("--dns", action="append", default=[], metavar="ADRES", help="serwer DNS dla klientów, można powtórzyć")
+    p.add_argument("--domain", default="", help="domena wyszukiwania dla klientów, np. firma.lan")
+    p.add_argument("--nat", choices=("on", "off"), help="przekazywanie i NAT robi vpnctl; domyślnie on, gdy podasz --traffic full, --route albo --dns")
     p.add_argument("--ca", choices=("separate", "local"), help="separate: CA na osobnej maszynie, zalecane; local: na tym serwerze")
     p.add_argument("--ca-pass-file", metavar="PLIK", help="hasło lokalnej CA z pliku roota zamiast z terminala")
     p.add_argument("--release-key", metavar="PLIK", help="klucz publiczny wydań")

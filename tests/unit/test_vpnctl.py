@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "runtime")]
 import vpnctl_authd as authd  # noqa: E402
-from vpnctl import VpnctlError, audit, ca, cli, config, credentials, monitor, pki, policy, profiles, registry, sessions, setup  # noqa: E402
+from vpnctl import VpnctlError, audit, ca, cli, config, credentials, monitor, network, pki, policy, profiles, registry, sessions, setup  # noqa: E402
 from vpnctl.operations import Operations  # noqa: E402
 
 PW = "poprawne-hasło-1"
@@ -440,6 +440,145 @@ class Routes(unittest.TestCase):
                 with self.assertRaises(VpnctlError):
                     config.load(f)
         self.assertNotIn("push", profiles.server(config.load(None)))
+
+
+class FakeSystem(network.System):
+    """Pliki i ustawienie przekazywania w katalogu testu, bez nft i systemd."""
+
+    def __init__(self, paths):
+        super().__init__(paths)
+        self.forward.parent.mkdir(parents=True)
+        self.forward.write_text("0\n")
+        self.table, self.restarts, self.foreign = None, 0, {}
+
+    def run(self, *a, data=None, ok=False):
+        if a[0] == "systemctl" and a[1] == "restart":
+            self.table = self.nft.read_text()
+            self.forward.write_text("1\n")
+        elif a[:2] == ("nft", "delete"):
+            self.table = None
+        code = 1 if a[:2] == ("nft", "list") and not self.table or a[:2] == ("systemctl", "is-active") else 0
+        return subprocess.CompletedProcess(a, code, json.dumps(self.foreign), "")
+
+    def forward_configured(self):
+        return False
+
+
+class Network(Base):
+    def setUp(self):
+        super().setUp()
+        self.o.system = self.sys = FakeSystem(self.p)
+        self.conf = self.root / "etc/openvpn/server/vpnctl.conf"
+        self.conf.parent.mkdir(parents=True)
+        self.conf.write_text(profiles.server(self.cfg))
+        self.add()
+        self.add("ewa", "tel")
+
+    def ccd(self, cn="robert-laptop"):
+        return (self.p.ccd / cn).read_text()
+
+    def net(self, *x):
+        return tuple(ipaddress.ip_network(i) if "/" in i else ipaddress.ip_address(i) for i in x)
+
+    def test_defaults_unchanged(self):
+        self.assertEqual(self.ccd(), "ifconfig-push 10.203.47.10 255.255.255.0\n")
+        self.assertFalse(self.sys.nft.exists())
+        for k in ("traffic", "dns", "domain", "nat"):
+            self.assertNotIn(f"\n{k} =", self.p.config.read_text())
+
+    def test_full_and_back(self):
+        before = self.p.config.read_text()
+        self.s.live = [{"cn": "robert-laptop"}]
+        r = self.o.network_set(traffic="full", dns=self.net("10.20.0.53", "1.1.1.1"), domain="firma.lan", routes=self.net("10.20.0.0/16"))
+        self.assertEqual((r["nat"], r["problems"], self.sys.forwarding(), r["reconnected"]), ("on", [], "1", 1))
+        c = self.ccd()
+        for x in ("dhcp-option DNS 10.20.0.53", "dhcp-option DOMAIN firma.lan", "route 1.1.1.1 255.255.255.255", "redirect-gateway def1 ipv6", "block-ipv6"):
+            self.assertIn(f'push "{x}"\n', c)
+        self.assertNotIn("route 10.20.0.53", c)
+        self.assertIn('push "route 10.20.0.0 255.255.0.0"', self.conf.read_text())
+        self.assertIs(self.allowed("robert-laptop"), True)
+        self.assertEqual(self.findings(), [])
+        t = self.sys.table
+        self.assertLess(t.index("10.20.0.0/16"), t.index("169.254.0.0/16"))
+        self.assertTrue(t.index('oifname "tun-vpnctl" reject') < t.index("ip saddr != 10.203.47.0/24 drop") < t.index("ip daddr { 10.20.0.0/16 } accept"))
+        self.o.add("nowy", "tel", "cert")
+        self.assertIn("redirect-gateway", self.ccd("nowy-tel"))
+        self.o.network_set(routes=())
+        self.o.network_set(reset=True)
+        self.assertEqual((self.p.config.read_text(), self.ccd(), self.sys.table, self.sys.forwarding()), (before, "ifconfig-push 10.203.47.10 255.255.255.0\n", None, "0"))
+        self.assertFalse(self.sys.nft.exists() or self.sys.sysctl.exists())
+
+    def test_foreign_forwarding_stays(self):
+        self.sys.forward.write_text("1\n")
+        self.o.network_set(traffic="full")
+        self.o.network_set(nat="on")
+        self.o.network_set(reset=True)
+        self.assertEqual(self.sys.forwarding(), "1")
+
+    def test_device_override(self):
+        self.s.live = [{"cn": "robert-laptop"}, {"cn": "ewa-tel"}]
+        self.assertEqual(self.o.network_set(device="ewa-tel", value="full")["reconnected"], 1)
+        self.assertEqual(self.s.live, [{"cn": "robert-laptop"}])
+        self.assertIn("redirect-gateway", self.ccd("ewa-tel"))
+        self.assertNotIn("redirect-gateway", self.ccd())
+        self.assertIn("\t\taccept\n", self.sys.table)
+        self.o.device_remove("ewa-tel")
+        self.assertNotIn("\t\taccept\n", self.sys.table)
+        self.o.network_set(traffic="full")
+        self.o.network_set(device="robert-laptop", value="split")
+        self.assertEqual(self.ccd(), "ifconfig-push 10.203.47.10 255.255.255.0\n")
+        self.assertEqual(self.findings(), [])
+
+    def test_explicit_nat_off(self):
+        self.o.network_set(nat="off")
+        _, notes = self.o.network_plan(traffic="full")
+        self.assertTrue(any("samodzielnie" in n for n in notes))
+        self.assertEqual(self.o.network_set(traffic="full")["nat"], "off")
+        self.assertIsNone(self.sys.table)
+
+    def test_bad_values(self):
+        for kw in ({"dns": self.net("127.0.0.1")}, {"dns": self.net("10.203.47.9")}, {"domain": 'x" y'}, {"domain": "a..b"}, {"routes": self.net("10.203.0.0/16")}, {"routes": self.net("0.0.0.0/0")}):
+            self.fails(2, self.o.network_set, **kw)
+        self.fails(2, self.o.network_set, device="nie-ma", value="full")
+        self.assertIsNone(self.sys.table)
+
+    def test_interrupted(self):
+        for at in ("saved", "forward-noted", "gateway", "ccd", "server-conf"):
+            self.at = at
+            with self.assertRaises(Crash):
+                self.o.network_set(traffic="full", routes=self.net("10.20.0.0/16"))
+            cfg = config.load(self.p.config)
+            o = Operations(cfg, self.p, self.reg, self.ca, self.s)
+            o.system = self.sys
+            op = self.reg.one("SELECT id FROM operations WHERE status='running'")["id"]
+            o.recover(op)
+            self.assertEqual([], [f["code"] for f in audit.check(cfg, self.p, self.reg, self.ca)], at)
+            self.assertEqual((o.gateway_problems(), self.sys.forwarding()), ([], "1"), at)
+            self.o.network_set(routes=())
+            self.at = "gateway-off"
+            with self.assertRaises(Crash):
+                self.o.network_set(reset=True)
+            self.o.recover(self.reg.one("SELECT id FROM operations WHERE status='running'")["id"])
+            self.assertEqual((self.sys.forwarding(), self.sys.table), ("0", None), at)
+
+    def test_blockers(self):
+        chain = lambda **k: {"chain": {"family": "ip", "table": "filter", "name": "FORWARD", "hook": "forward", "policy": "drop"} | k}
+        rule = lambda key, *extra: {"rule": {"family": "ip", "table": "filter", "chain": "x", "expr": [{"match": {"op": "==", "left": {"meta": {"key": key}}, "right": "tun-vpnctl"}}, *extra, {"accept": None}]}}
+        ufw, docker = {"chain": {"family": "ip", "table": "filter", "name": "ufw-user-forward"}}, {"chain": {"family": "ip", "table": "filter", "name": "DOCKER-USER"}}
+        b = lambda *x: [c for _, c in network.blockers({"nftables": list(x)}, "tun-vpnctl")]
+        self.assertEqual(b(chain(policy="accept")), [])
+        self.assertEqual(b(chain(), ufw), [["sudo ufw route allow in on tun-vpnctl"]])
+        self.assertEqual(b(chain(), ufw, rule("iifname")), [])
+        self.assertIn("DOCKER-USER", b(chain(), docker, rule("iifname"))[0][0])
+        self.assertEqual(b(chain(), docker, rule("iifname"), rule("oifname")), [])
+        self.assertIn("nft insert rule", b(chain())[0][0])
+
+    def test_ccd_cannot_change_address(self):
+        f = self.p.ccd / "robert-laptop"
+        good = f.read_text()
+        for extra in ("ifconfig-push 10.203.47.99 255.255.255.0\n", 'push "ifconfig 10.203.47.99 255.255.255.0"\n', "iroute 10.0.0.0\n", "config /etc/x\n"):
+            f.write_text(good + extra)
+            self.assertEqual(self.allowed("robert-laptop"), "ccd_invalid", extra)
 
 
 class Kill(unittest.TestCase):

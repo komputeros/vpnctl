@@ -1,0 +1,19 @@
+[Unit]
+Description=vpnctl: przekazywanie pakietów i NAT dla klientów VPN
+ConditionPathExists=/etc/vpnctl/network.nft
+After=network-pre.target nftables.service ufw.service
+Before=openvpn-server@vpnctl.service
+# Przeładowanie nftables.service czyści wszystkie tablice, więc nasza wraca zaraz po nim
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Przekazywanie włącza się dopiero po załadowaniu reguł
+ExecStart=/usr/sbin/nft -f /etc/vpnctl/network.nft
+ExecStart=/usr/sbin/sysctl -q -p /etc/vpnctl/network.sysctl
+ExecReload=/usr/sbin/nft -f /etc/vpnctl/network.nft
+
+[Install]
+WantedBy=multi-user.target

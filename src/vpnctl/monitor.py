@@ -29,7 +29,7 @@ def auth_errors():
     return dict(collections.Counter(re.findall(r"^decision=deny reason=([a-z_]+)", p.stdout, re.M)))
 
 
-def collect(cfg, paths, reg, ca, active=lambda u: systemctl("is-active", "--quiet", u), failed=lambda u: systemctl("is-failed", "--quiet", u), errors=auth_errors):
+def collect(cfg, paths, reg, ca, active=lambda u: systemctl("is-active", "--quiet", u), failed=lambda u: systemctl("is-failed", "--quiet", u), errors=auth_errors, gateway=lambda: []):
     out, problems = {"schema": 1, "generated_at": now()}, []
     add = lambda level, code, text: problems.append({"level": level, "code": code, "message": text})
 
@@ -77,6 +77,9 @@ def collect(cfg, paths, reg, ca, active=lambda u: systemctl("is-active", "--quie
     for u in ("vpnctl-export-clean.service", "vpnctl-authd.service"):
         if failed(u):
             add("critical", "service_failed", f"Usługa {u} zakończyła się błędem. journalctl -u {u}")
+    out["gateway"] = cfg.nat == "on"
+    for text in gateway():
+        add("critical", "gateway", text)
     out["auth_errors"] = errors()
     out["ok"], out["problems"] = not problems, problems
     return out

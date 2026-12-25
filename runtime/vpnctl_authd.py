@@ -24,6 +24,7 @@ from pathlib import Path
 
 POLICY = Path("/etc/openvpn/vpnctl-policy")
 CCD = Path("/etc/openvpn/ccd")
+PUSH = re.compile(r'push "(?!ifconfig )[a-z][A-Za-z0-9 .:/-]*"')
 SECRETS = Path("/var/lib/vpn-auth")
 CRL = Path("/etc/openvpn/certificates/crl.pem")
 PAM_SERVICE = "vpnctl-totp"
@@ -196,10 +197,11 @@ class Authenticator:
         if user.get("enabled") is not True:
             raise Deny("user_disabled")
         try:
-            ccd = (self.ccd / cn).read_text().split()
+            ccd = (self.ccd / cn).read_text().splitlines()
         except OSError:
             raise Deny("ccd_invalid")
-        if ccd != ["ifconfig-push", dev.get("ip"), dev.get("netmask")]:
+        # Dalsze wiersze mogą tylko wysyłać opcje do klienta, nie zmieniać adresu
+        if ccd[:1] != [f"ifconfig-push {dev.get('ip')} {dev.get('netmask')}"] or not all(PUSH.fullmatch(x) for x in ccd[1:]):
             raise Deny("ccd_invalid")
         return dev, user
 
