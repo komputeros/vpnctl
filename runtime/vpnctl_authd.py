@@ -24,7 +24,7 @@ from pathlib import Path
 
 POLICY = Path("/etc/openvpn/vpnctl-policy")
 CCD = Path("/etc/openvpn/ccd")
-PUSH = re.compile(r'push "(?!ifconfig )[a-z][A-Za-z0-9 .:/-]*"')
+PUSH = re.compile(r'push "(?!ifconfig )[a-z][A-Za-z0-9 .:/-]*"|push-remove "route [0-9. ]+"')
 SECRETS = Path("/var/lib/vpn-auth")
 CRL = Path("/etc/openvpn/certificates/crl.pem")
 PAM_SERVICE = "vpnctl-totp"

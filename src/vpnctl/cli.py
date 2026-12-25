@@ -12,7 +12,7 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import VpnctlError, __version__, audit, config, credentials, ipam, monitor, pki
+from . import VpnctlError, __version__, audit, config, credentials, ipam, monitor, network, pki
 from .ca import LocalCA, SeparateCA, check_password, fingerprint, pretty, read_json
 from .config import MODES, format_lifetime
 from .operations import Operations, pki_summary
@@ -144,11 +144,21 @@ def c_add(a, o, t):
     if not a.login or not a.device or not a.auth:
         raise VpnctlError("Podaj login, --device i --auth. Metoda logowania nie ma wartości domyślnej.", 2)
     plan = o.plan_add(a.login, a.device, a.auth, a.ip, a.days)
+    own = {k: v for k, v in own_settings(a, a.traffic).items() if v is not None}
+    cfg, notes = o.network_plan(fresh=own) if own else (o.cfg, [])
     if a.dry_run:
-        return {"dry_run": True, **plan}
+        n = network.describe(cfg, own)
+        return {"dry_run": True, **plan, "traffic": n["traffic"], "routes": ", ".join(n["routes"]) or "–", "dns": ", ".join(n["dns"]) or "–", "notes": " ".join(notes) or "–"}
+    gateway = cfg.nat == "on" and o.cfg.nat != "on"
+    if gateway:
+        t.confirm("\n".join(notes) + "\n", a.yes)
+    elif notes:
+        t.tell("\n".join(notes))
     t.unlock(a, o.ca)
     creds = t.factors(a.login, (plan["needs_password"], plan["needs_totp"]), a.password_stdin, a.totp_file)
-    return o.add(a.login, a.device, a.auth, a.ip, a.days, creds, a.description)
+    if gateway:
+        o.network_set(nat="on")
+    return o.add(a.login, a.device, a.auth, a.ip, a.days, creds, a.description, own)
 
 
 def c_auth_set(a, o, t):
@@ -310,6 +320,11 @@ def c_monitor(a, o, t):
     return d
 
 
+def views(o, user_id=None):
+    own = network.own(o.reg)
+    return [view(d) | {"network": network.describe(o.cfg, own.get(d["id"], {}))} for d in o.reg.devices(user_id)]
+
+
 def view(d):
     st = "disabled" if d["user_status"] != "active" else d["status"]
     return {"cn": d["cn"], "login": d["login"], "device": d["name"], "auth": d["mode"], "ip": d["ip"], "status": d["status"],
@@ -317,11 +332,11 @@ def view(d):
 
 
 def c_list(a, o, t):
-    return [view(d) for d in o.reg.devices()]
+    return views(o)
 
 
 def c_devices(a, o, t):
-    return [view(d) for d in o.reg.devices(o.reg.user(a.login)["id"])]
+    return views(o, o.reg.user(a.login)["id"])
 
 
 def c_show(a, o, t):
@@ -329,7 +344,7 @@ def c_show(a, o, t):
     return {"login": u["login"], "description": u["description"], "status": u["status"], "created": u["created"],
             "password_set": credentials.password_path(o.paths, u["id"]).exists(), "totp_enrolled": credentials.totp_path(o.paths, u["id"]).exists(),
             "totp_pending": credentials.pending_path(o.paths, u["id"]).exists(),
-            "devices": [view(d) for d in o.reg.devices(u["id"])]}
+            "devices": views(o, u["id"])}
 
 
 def c_sessions(a, o, t):
@@ -360,13 +375,13 @@ def c_ip_free(a, o, t):
 def c_ip_release(a, o, t):
     r = ipam.used(o.reg).get(a.ip)
     if r and not a.dry_run:
-        t.confirm(f"Adres {a.ip} należał do {r['cn']}. Sprawdź, czy reguły firewalla nie dają mu nadal dostępu.", a.yes)
+        t.confirm(f"Adres {a.ip} należał do {r['cn']}. Reguły vpnctl już go nie znają. Sprawdź, czy inne zapory nie dają mu nadal dostępu.", a.yes)
     return {"dry_run": True, "ip": a.ip, "previous_cn": r and r["cn"]} if a.dry_run else o.ip_release(a.ip)
 
 
 def c_audit(a, o, t):
     with o.lock():  # inaczej trwająca operacja wyglądałaby jak przerwana
-        found = audit.check(o.cfg, o.paths, o.reg, o.ca)
+        found = audit.check(o.cfg, o.paths, o.reg, o.ca, o.system)
     if found:
         raise VpnctlError(f"Znaleziono problemy: {len(found)}.", 6, findings=found)
     return {"findings": []}
@@ -408,11 +423,41 @@ def addresses(kind, values, name):
 def network_change(a, o, t, **kw):
     cfg, notes = o.network_plan(**kw)
     if a.dry_run:
-        return {"dry_run": True, "traffic": cfg.traffic, "dns": " ".join(map(str, cfg.dns)) or "bez zmian u klienta", "domain": cfg.domain or "–", "routes": " ".join(map(str, cfg.routes)) or "–",
-                "nat": cfg.nat or "off", "notes": "".join(f"\n    - {n}" for n in notes) or "–"}
+        d = network.describe(cfg, {})
+        if kw.get("device"):
+            mine = network.own(o.reg).get(o.reg.device(kw["device"])["id"], {}) | kw["own"]
+            d = {"cn": kw["device"], **network.describe(cfg, {k: v for k, v in mine.items() if v is not None})}
+        d.pop("own")
+        return {"dry_run": True, **{k: ", ".join(v) or "–" if isinstance(v, list) else v or "–" for k, v in d.items()}, "nat": cfg.nat or "off", "notes": "".join(f"\n    - {n}" for n in notes) or "–"}
     if notes:
         t.confirm("\n".join(notes) + "\n", a.yes)
     return o.network_set(**kw)
+
+
+def own_settings(a, traffic):
+    """Ustawienia jednego urządzenia z opcji. None przywraca domyślne, a czego nie podano, to się nie zmienia."""
+    out, default = {}, lambda v: [x.lower() for x in v] == ["default"]
+    if traffic:
+        out["traffic"] = None if traffic == "default" else traffic
+    for name, kind in (("routes", ipaddress.IPv4Network), ("dns", ipaddress.IPv4Address)):
+        if (v := getattr(a, name)) is not None:
+            out[name] = None if default(v) else addresses(kind, v, f"--{name}")
+    if a.domain is not None:
+        v = a.domain.lower().rstrip(".")
+        out["domain"] = {"default": None, "none": ""}.get(v, v)
+    return out
+
+
+def c_network_device(a, o, t):
+    own = own_settings(a, a.traffic)
+    if a.traffic == "default":
+        if len(own) > 1:
+            raise VpnctlError("default przywraca wszystkie ustawienia domyślne. Nie łącz go z innymi opcjami.", 2)
+        own = dict.fromkeys(network.OWN)
+    if not own:
+        o.reg.device(a.cn)
+        return o.device_network(a.cn)
+    return network_change(a, o, t, device=a.cn, own=own)
 
 
 def c_network_set(a, o, t):
@@ -498,11 +543,14 @@ def parser():
     days = (("--days",), {"type": int, "help": "ważność certyfikatu w dniach"})
     pin = (("--password-stdin",), {"action": "store_true", "help": "hasło z pierwszego wiersza stdin"})
 
+    own = ((("--routes",), {"nargs": "+", "metavar": "SIEĆ", "help": "sieci tylko dla tego urządzenia, none albo default"}),
+           (("--dns",), {"nargs": "+", "metavar": "ADRES", "help": "DNS tylko dla tego urządzenia, none albo default"}), (("--domain",), {"help": "domena tylko dla tego urządzenia, none albo default"}))
     totp = (("--totp-file",), {"choices": credentials.FORMATS, "help": "TOTP dla osoby zdalnej: zapisz do pliku, potem mfa confirm"})
     cmd(sub, "menu", c_menu, "menu interaktywne")
     cmd(sub, "doctor", c_doctor, "sprawdź zależności i usługi")
     cmd(sub, "add", c_add, "dodaj urządzenie i wygeneruj profil", (("login",), {"nargs": "?"}), (("--device",), {}), (("--auth",), {"choices": MODES}),
-        (("--ip",), {"default": "auto", "help": "adres albo auto"}), days, (("--description",), {"default": ""}), pin, totp, write=True, sign=True)
+        (("--ip",), {"default": "auto", "help": "adres albo auto"}), days, (("--description",), {"default": ""}), pin, totp,
+        (("--traffic",), {"choices": ("split", "full"), "help": "full: cały ruch tego urządzenia przez VPN, split: tylko jego sieci; bez opcji jak dla wszystkich"}), *own, write=True, confirm=True, sign=True)
     cmd(sub, "list", c_list, "wszystkie urządzenia")
     cmd(sub, "show", c_show, "użytkownik i jego urządzenia", login)
     cmd(sub, "devices", c_devices, "urządzenia użytkownika", login)
@@ -551,7 +599,8 @@ def parser():
         (("--dns",), {"nargs": "+", "metavar": "ADRES", "help": "serwery DNS dla klientów albo none"}), (("--domain",), {"help": "domena wyszukiwania, np. firma.lan, albo none"}),
         (("--routes",), {"nargs": "+", "metavar": "SIEĆ", "help": "sieci firmowe, np. 10.20.0.0/16, albo none"}),
         (("--nat",), {"choices": ("on", "off"), "help": "przekazywanie i NAT robi vpnctl; włącza się samo, gdy jest potrzebne, chyba że podasz off"}), write=True, confirm=True)
-    cmd(g, "device", lambda a, o, t: network_change(a, o, t, device=a.cn, value=a.traffic), "inny tryb ruchu dla jednego urządzenia", cn, (("traffic",), {"choices": ("split", "full", "default")}), write=True, confirm=True)
+    cmd(g, "device", c_network_device, "tryb ruchu, sieci i DNS jednego urządzenia; bez opcji pokazuje obecne", cn,
+        (("traffic",), {"nargs": "?", "choices": ("split", "full", "default"), "help": "split: tylko jego sieci, full: cały ruch, default: wszystko jak dla wszystkich"}), *own, write=True, confirm=True)
     cmd(g, "apply", lambda a, o, t: o.network_apply(), "zastosuj ustawienia z pliku jeszcze raz")
     cmd(g, "reset", lambda a, o, t: network_change(a, o, t, reset=True), "tryb split, bez DNS i NAT; sieci firmowe zostają", write=True, confirm=True)
     g = group("export", "wydane profile")
@@ -570,7 +619,19 @@ def table(rows, cols):
 
 
 DEVICES = (("URZĄDZENIE", "cn"), ("LOGOWANIE", "auth"), ("IP", "ip"), ("STAN", lambda r: STATUS[r["status"]] + (" (konto zablokowane)" if r["user_status"] != "active" else "")),
-           ("WAŻNY DO", lambda r: (r["not_after"] or "–")[:10]))
+           ("WAŻNY DO", lambda r: (r["not_after"] or "–")[:10]), ("PRZEZ VPN", lambda r: reach(r["network"])))
+
+
+def reach(n):
+    """Dokąd dociera urządzenie i skąd to ustawienie."""
+    nets = ", ".join(n["routes"][:2]) + (f" i {len(n['routes']) - 2} inne" if len(n["routes"]) > 2 else "")
+    return ("cały ruch" if n["traffic"] == "full" else nets or "żadna sieć") + (" (własne)" if {"traffic", "routes"} & set(n["own"]) else " (domyślne)")
+
+
+def network_rows(n):
+    src = lambda *k: " (własne)" if set(k) & set(n["own"]) else " (domyślne)"
+    return [f"Ruch: {'cały przez VPN (full)' if n['traffic'] == 'full' else 'tylko sieci z listy (split)'}{src('traffic')}", f"Sieci: {', '.join(n['routes']) or '–'}{src('routes')}",
+            f"DNS: {', '.join(n['dns']) or 'bez zmian u klienta'}{src('dns')}", f"Domena: {n['domain'] or '–'}{src('domain')}"]
 
 
 def render(what, d):
@@ -581,7 +642,8 @@ def render(what, d):
     if what == "show":
         yn = lambda v: "tak" if v else "nie"
         return (f"Użytkownik: {d['login']} ({'aktywny' if d['status'] == 'active' else 'zablokowany'})\n" + (f"Opis: {d['description']}\n" if d["description"] else "")
-                + f"Hasło ustawione: {yn(d['password_set'])}\nTOTP zarejestrowany: {'czeka na potwierdzenie' if d['totp_pending'] else yn(d['totp_enrolled'])}\n\n" + table(d["devices"], DEVICES))
+                + f"Hasło ustawione: {yn(d['password_set'])}\nTOTP zarejestrowany: {'czeka na potwierdzenie' if d['totp_pending'] else yn(d['totp_enrolled'])}\n\n" + table(d["devices"], DEVICES)
+                + "".join(f"\n\n{x['cn']}\n  " + "\n  ".join(network_rows(x["network"])) for x in d["devices"]))
     if what in ("add", "rekey", "auth set", "renew") and d.get("status") == "waiting":
         return (f"Zapisano: {d['cn']}\nAdres VPN: {d['ip']}\nLogowanie: {MODE_LABELS[d['auth']]}\nProfil powstanie po podpisie CA. Następny krok: {d['next']}")
     if what == "renew":
@@ -618,10 +680,13 @@ def render(what, d):
         return "Rejestr, pliki, CA i CRL są zgodne."
     if what == "doctor":
         return checks(d["checks"])
+    if what == "network device":
+        rows = [f"Urządzenie: {d['cn']} ({d['ip'] or 'bez adresu'})", *network_rows(d)] + ([] if d["enforced"] else ["Zapora vpnctl jest wyłączona, więc serwer nie pilnuje tych ustawień."]) + [f"UWAGA: {p}" for p in d["problems"]]
+        return "\n".join(rows + (["Urządzenie połączy się ponownie."] if d.get("reconnected") else []))
     if what.startswith("network "):
         rows = [f"Ruch klientów: {'cały przez VPN (full)' if d['traffic'] == 'full' else 'tylko sieci firmowe (split)'}", f"DNS: {', '.join(d['dns']) or 'bez zmian u klienta'}", f"Domena: {d['domain'] or '–'}",
                 f"Sieci firmowe: {', '.join(d['routes']) or '–'}", f"Przekazywanie i NAT w vpnctl: {'włączone' if d['nat'] == 'on' else 'wyłączone'}"]
-        rows += [f"Wyjątek: {cn} {v}" for cn, v in d["devices"].items()] + [f"UWAGA: {p}" for p in d["problems"]]
+        rows += [f"Własne ustawienia: {cn}: {reach(v)}, DNS {', '.join(v['dns']) or '–'}" for cn, v in d["devices"].items()] + [f"UWAGA: {p}" for p in d["problems"]]
         return "\n".join(rows + ([f"Ponownie połączone urządzenia: {d['reconnected']}"] if d.get("reconnected") else []))
     if what == "settings token-lifetime":
         return f"Token sesji jest ważny {d['token_lifetime']} (wcześniej {d['previous']}). Działa od razu, bez restartu OpenVPN."

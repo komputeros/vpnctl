@@ -4,12 +4,12 @@ import json
 import os
 import stat
 
-from . import VpnctlError, credentials, ipam, pki, policy
+from . import VpnctlError, credentials, ipam, network, pki, policy
 from .config import NEEDS
 from .registry import now
 
 
-def check(cfg, paths, reg, ca):
+def check(cfg, paths, reg, ca, system=None):
     out = []
     add = lambda code, target, text: out.append({"code": code, "target": target, "message": text})
     devs, users = reg.devices(), {u["id"]: u for u in reg.all("SELECT * FROM users WHERE status!='removed'")}
@@ -55,6 +55,12 @@ def check(cfg, paths, reg, ca):
         compare(policy.user_path(paths, u["id"]), policy.user_doc(u, u["status"] == "active"), "user_policy", u["login"])
 
     compare(paths.policy / "settings.json", {"schema": 1, "token_lifetime_seconds": cfg.token_seconds}, "settings", "token-lifetime")
+
+    settings = network.own(reg)
+    if cfg.nat == "on" and system and (p := system.rules_problem(network.ruleset(cfg, devs, settings))):
+        add("firewall", "network.nft", p)
+    for i in sorted(set(settings) - {d["id"] for d in devs}):
+        add("network_unknown", str(i), "Ustawienia sieci bez urządzenia w rejestrze.")
 
     known = {d["cn"] for d in devs}
     seen = {}

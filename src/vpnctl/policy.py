@@ -2,7 +2,7 @@
 import json
 
 from .config import remove_file, write_file
-from .network import is_full, pushes
+from .network import client_options, own
 
 
 def uid(user_id):
@@ -19,9 +19,10 @@ def user_doc(u, enabled):
             "password_version": u["password_version"], "totp_version": u["totp_version"]}
 
 
-def ccd_text(cfg, reg, dev):
-    """Pierwszy wiersz to adres, który sprawdza vpnctl-authd. Dalej tylko opcje push."""
-    return f"ifconfig-push {dev['ip']} {cfg.subnet.netmask}\n" + "".join(f'push "{x}"\n' for x in pushes(cfg, is_full(cfg, reg, dev["id"])))
+def ccd_text(cfg, reg, dev, mine=None):
+    """Pierwszy wiersz to adres, który sprawdza vpnctl-authd. Dalej tylko opcje push i push-remove dla tras."""
+    mine = own(reg).get(dev["id"], {}) if mine is None else mine
+    return f"ifconfig-push {dev['ip']} {cfg.subnet.netmask}\n" + "".join(f"{x}\n" for x in client_options(cfg, mine))
 
 
 def device_path(paths, cn):

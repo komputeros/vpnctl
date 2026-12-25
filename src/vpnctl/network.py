@@ -1,8 +1,10 @@
-"""DNS i tryb ruchu klientów oraz brama: przekazywanie pakietów i NAT we własnej tablicy nftables.
+"""DNS, sieci i tryb ruchu klientów oraz brama: przekazywanie pakietów i NAT we własnej tablicy nftables.
 
 Klient dostaje ustawienia z serwera przy łączeniu, z pliku CCD swojego urządzenia, więc profile się nie zmieniają.
+Każde urządzenie może mieć własne ustawienia, a brama pilnuje ich po stałym adresie IP. Kogo nie ma w regułach, ten nigdzie nie dotrze.
 Brama działa tylko po włączeniu (nat = on). Zmienia wyłącznie tablicę inet vpnctl, pliki /etc/vpnctl/network.* i ip_forward.
 """
+import copy
 import ipaddress
 import json
 import re
@@ -24,62 +26,100 @@ def tun(cfg):
     return f"tun-{cfg.instance[:11]}"
 
 
-def override(reg, device_id):
-    r = reg.one("SELECT value FROM meta WHERE key=?", f"traffic:{device_id}")
-    return r["value"] if r else None
+def addresses(kind, text):
+    return tuple(kind(x) for x in text.replace(",", " ").split())
 
 
-def is_full(cfg, reg, device_id):
-    return (override(reg, device_id) or cfg.traffic) == "full"
+OWN = {"traffic": str, "routes": lambda t: addresses(ipaddress.IPv4Network, t), "dns": lambda t: addresses(ipaddress.IPv4Address, t), "domain": str}
 
 
-def any_full(cfg, reg):
-    return cfg.traffic == "full" or bool(reg.one("SELECT 1 FROM meta WHERE key LIKE 'traffic:%' AND value='full'"))
-
-
-def needs_gateway(cfg, full=False):
-    return bool(full or cfg.traffic == "full" or cfg.routes or any(d != cfg.server_ip for d in cfg.dns))
-
-
-def pushes(cfg, full):
-    """Opcje wysyłane klientowi. DNS zawsze idzie przez tunel, także w trybie split."""
-    out = [f"dhcp-option DNS {d}" for d in cfg.dns] + ([f"dhcp-option DOMAIN {cfg.domain}"] if cfg.domain else [])
-    out += [f"route {d} 255.255.255.255" for d in cfg.dns if d not in cfg.subnet and not any(d in r for r in cfg.routes)]
-    if full:
-        out += ["redirect-gateway def1 ipv6", f"ifconfig-ipv6 {IPV6}", "block-ipv6"] + (["block-outside-dns"] if cfg.dns else [])
+def own(reg):
+    """Własne ustawienia urządzeń: {id: {nazwa: wartość}}. Czego tu nie ma, to obowiązuje domyślne."""
+    out = {}
+    for r in reg.all("SELECT key, value FROM meta WHERE key LIKE '%:%'"):
+        name, _, i = r["key"].partition(":")
+        if name in OWN:
+            out.setdefault(int(i), {})[name] = OWN[name](r["value"])
     return out
 
 
-def ruleset(cfg, internet):
+def text(value):
+    return value if isinstance(value, str) else " ".join(map(str, value))
+
+
+def effective(cfg, mine):
+    c = copy.copy(cfg)
+    for k, v in mine.items():
+        setattr(c, k, v)
+    return c
+
+
+def describe(cfg, mine):
+    c = effective(cfg, mine)
+    return {"traffic": c.traffic, "routes": [str(x) for x in c.routes], "dns": [str(x) for x in c.dns], "domain": c.domain, "own": [k for k in OWN if k in mine]}
+
+
+def needs_gateway(cfg):
+    return bool(cfg.traffic == "full" or cfg.routes or any(d != cfg.server_ip for d in cfg.dns))
+
+
+def client_options(cfg, mine):
+    """Wiersze CCD po adresie. DNS zawsze idzie przez tunel, także w trybie split.
+
+    Wspólne sieci wysyła konfiguracja serwera, więc urządzenie z własną listą najpierw usuwa te, których nie ma mieć.
+    """
+    c, route = effective(cfg, mine), lambda r: f"route {r.network_address} {r.netmask}"
+    out = [f'push-remove "{route(r)}"' for r in cfg.routes if r not in c.routes]
+    push = [route(r) for r in c.routes if r not in cfg.routes]
+    push += [f"dhcp-option DNS {d}" for d in c.dns] + ([f"dhcp-option DOMAIN {c.domain}"] if c.domain else [])
+    push += [f"route {d} 255.255.255.255" for d in c.dns if d not in c.subnet and not any(d in r for r in c.routes)]
+    if c.traffic == "full":
+        push += ["redirect-gateway def1 ipv6", f"ifconfig-ipv6 {IPV6}", "block-ipv6"] + (["block-outside-dns"] if c.dns else [])
+    return out + [f'push "{x}"' for x in push]
+
+
+REJECT = "reject with icmpx type admin-prohibited"
+
+
+def access(c):
+    """Dokąd wolno urządzeniu z ustawieniami c. Ostatnia reguła zawsze rozstrzyga."""
+    out = []
+    if c.routes:
+        out.append(f"ip daddr {{ {', '.join(map(str, ipaddress.collapse_addresses(c.routes)))} }} accept")
+    if dns := [str(d) for d in c.dns if d != c.server_ip]:
+        out.append(f"ip daddr {{ {', '.join(dns)} }} meta l4proto {{ tcp, udp }} th dport 53 accept")
+    if c.traffic == "full":
+        out += [f"ip daddr {{ {BLOCKED} }} {REJECT}", "accept"]
+    return (*out, *([] if c.traffic == "full" else [REJECT]))
+
+
+def ruleset(cfg, devices, own):
     """Tablica ładowana atomowo. Dotyczy tylko ruchu przechodzącego z i do interfejsu VPN, nigdy ruchu do samego serwera."""
-    t, allow = tun(cfg), []
-    if cfg.routes:
-        allow.append(f"ip daddr {{ {', '.join(map(str, ipaddress.collapse_addresses(cfg.routes)))} }} accept")
-    if dns := [str(d) for d in cfg.dns if d != cfg.server_ip]:
-        allow.append(f"ip daddr {{ {', '.join(dns)} }} meta l4proto {{ tcp, udp }} th dport 53 accept")
-    allow.append(f"ip daddr {{ {BLOCKED} }} reject with icmpx type admin-prohibited")
-    if internet:
-        allow.append("accept")
-    rules = "\n\t\t".join(allow)
+    t, groups = tun(cfg), {}
+    for d in devices:
+        if d["ip"] and d["sha256"] and d["status"] == d["user_status"] == "active":
+            groups.setdefault(access(effective(cfg, own.get(d["id"], {}))), []).append(d["ip"])
+    chains = "".join(f"\tchain p{n} {{\n" + "".join(f"\t\t{r}\n" for r in rules) + "\t}\n" for n, rules in enumerate(groups, 1))
+    who = ",\n".join(f"\t\t\t{ip} : jump p{n}" for n, ips in enumerate(groups.values(), 1) for ip in ips)
+    who = f"\t\tip saddr vmap {{\n{who}\n\t\t}}\n" if who else ""
     return f"""# Wygenerowane przez vpnctl. Ustawienia zmienia vpnctl network set
 table inet vpnctl
 delete table inet vpnctl
 table inet vpnctl {{
-	chain forward {{
-		type filter hook forward priority filter; policy accept;
-		iifname "{t}" jump from_vpn
-		oifname "{t}" jump to_vpn
-	}}
-	chain from_vpn {{
-		oifname "{t}" reject with icmpx type admin-prohibited
-		meta nfproto ipv6 reject with icmpx type admin-prohibited
+{chains}	chain from_vpn {{
+		oifname "{t}" {REJECT}
+		meta nfproto ipv6 {REJECT}
 		ip saddr != {cfg.subnet} drop
-		{rules}
-		reject with icmpx type admin-prohibited
+{who}		{REJECT}
 	}}
 	chain to_vpn {{
 		ct state established,related accept
 		drop
+	}}
+	chain forward {{
+		type filter hook forward priority filter; policy accept;
+		iifname "{t}" jump from_vpn
+		oifname "{t}" jump to_vpn
 	}}
 	chain postrouting {{
 		type nat hook postrouting priority srcnat; policy accept;
@@ -87,6 +127,11 @@ table inet vpnctl {{
 	}}
 }}
 """
+
+
+def normal(listing):
+    """Wynik nft list bez różnic w odstępach i kolejności elementów zbiorów."""
+    return " ".join(re.sub(r"\{([^{}]*)\}", lambda m: "{" + ", ".join(sorted(x.strip() for x in m[1].split(","))) + "}", listing).split())
 
 
 def home_conflicts(routes):
@@ -126,7 +171,7 @@ class System:
     """Zmiany w systemie. Testy bez roota podstawiają własną wersję."""
 
     def __init__(self, paths):
-        self.nft, self.sysctl = paths.network_nft, paths.network_sysctl
+        self.nft, self.sysctl, self.live = paths.network_nft, paths.network_sysctl, paths.network_live
         self.forward = paths.root / "proc/sys/net/ipv4/ip_forward"
 
     @staticmethod
@@ -147,10 +192,15 @@ class System:
 
     def enable(self, text):
         """Najpierw reguły, potem przekazywanie. Jednostka robi to samo przy starcie systemu."""
+        self.check(text)
         write_file(self.nft, text)
         write_file(self.sysctl, "# Wygenerowane przez vpnctl\nnet.ipv4.ip_forward = 1\n")
         self.run("systemctl", "enable", UNIT)
-        self.run("systemctl", "restart", UNIT)
+        if self.forwarding() == "1" and self.run("systemctl", "is-active", "--quiet", UNIT, ok=True).returncode == 0:
+            self.run("nft", "-f", str(self.nft))  # bez restartu: systemd ogranicza ich liczbę w krótkim czasie
+        else:
+            self.run("systemctl", "restart", UNIT)
+        write_file(self.live, json.dumps(self.loaded()))
 
     def disable(self, restore):
         """Usuwa wyłącznie własne elementy. Zwraca True, gdy przekazywanie wróciło do stanu wyłączonego."""
@@ -162,10 +212,34 @@ class System:
             self.run("nft", "delete", "table", "inet", "vpnctl")
         remove_file(self.nft)
         remove_file(self.sysctl)
+        remove_file(self.live)
         return restore
 
+    def listing(self):
+        p = self.run("nft", "-s", "list", "table", "inet", "vpnctl", ok=True)
+        return None if p.returncode else normal(p.stdout)
+
     def present(self):
-        return self.run("nft", "list", "table", "inet", "vpnctl", ok=True).returncode == 0
+        return self.listing() is not None
+
+    def loaded(self):
+        """Tablica tak, jak widzi ją jądro. Zapis nft zależy od jego wersji, więc zapamiętujemy obie."""
+        return {"nft": self.run("nft", "--version").stdout.strip(), "table": self.listing()}
+
+    def rules_problem(self, text):
+        """Różnica między ustawieniami, plikiem i załadowaną tablicą albo None."""
+        if not self.nft.exists() or self.nft.read_text() != text:
+            return "Plik reguł bramy VPN różni się od ustawień. sudo vpnctl network apply"
+        try:
+            want = json.loads(self.live.read_text())
+        except (OSError, ValueError):
+            want = None
+        have = self.loaded()
+        if not have["table"]:
+            return f"Brak załadowanych reguł bramy VPN. sudo systemctl restart {UNIT}"
+        if not want or want["nft"] == have["nft"] and want != have:
+            return "Załadowane reguły bramy VPN różnią się od ustawień. sudo vpnctl network apply"
+        return None
 
     def forward_configured(self):
         """Czy ktoś inny włącza przekazywanie w plikach sysctl."""
@@ -183,9 +257,8 @@ class System:
     def problems(self, text, t):
         """Co przeszkadza włączonej bramie. Pusta lista oznacza, że działa."""
         out = []
-        if not self.nft.exists() or self.nft.read_text() != text or not self.present():
-            out.append("Brak reguł bramy VPN albo są nieaktualne. sudo systemctl restart " + UNIT if self.nft.exists() and self.nft.read_text() == text else
-                       "Plik reguł bramy VPN różni się od ustawień. sudo vpnctl network apply")
+        if p := self.rules_problem(text):
+            out.append(p)
         if self.forwarding() != "1":
             out.append(f"Przekazywanie pakietów jest wyłączone. sudo systemctl restart {UNIT}")
         if self.run("systemctl", "is-enabled", "--quiet", UNIT, ok=True).returncode:

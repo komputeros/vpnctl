@@ -377,10 +377,13 @@ def rollback(a, paths):
     if not old or old == version(OPT / "current"):
         raise VpnctlError("Nie ma poprzedniej wersji.", 3)
     target = RELEASES / old
+    db = sqlite3.connect(f"file:{paths.db}?mode=ro", uri=True)
+    own = {k.split(":")[0] for k, in db.execute("SELECT key FROM meta WHERE key LIKE '%:%'")}
+    db.close()
+    if number(old) < (0, 6, 0) and own - {"traffic"}:
+        raise VpnctlError(f"Wersja {old} nie zna własnych sieci i DNS urządzeń. Pokaże je vpnctl network show, a przywróci domyślne vpnctl network device URZĄDZENIE default. Niczego nie zmieniono.", 3)
     if number(old) < (0, 5, 0):
-        c, db = config.load(paths.config), sqlite3.connect(f"file:{paths.db}?mode=ro", uri=True)
-        own = db.execute("SELECT 1 FROM meta WHERE key LIKE 'traffic:%'").fetchone()
-        db.close()
+        c = config.load(paths.config)
         if c.traffic != "split" or c.dns or c.domain or c.nat or own:
             raise VpnctlError(f"Wersja {old} nie zna ustawień DNS, trybu ruchu i NAT. Najpierw przywróć domyślne: vpnctl network reset. Niczego nie zmieniono.", 3)
     if supports(target) < schema(paths):

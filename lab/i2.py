@@ -222,7 +222,7 @@ def g_dup():
 def g_menu():
     """Menu na prawdziwym terminalu."""
     u = user("jola")
-    r = il.tty(u, "menu", menu=["Dodaj urządzenie", "certyfikat + hasło + kod TOTP", "Użytkownik jest przy mnie", "Lista urządzeń", "Szczegóły użytkownika", "jola"],
+    r = il.tty(u, "menu", menu=["Dodaj urządzenie", "certyfikat + hasło + kod TOTP", "Jak dla wszystkich", "Użytkownik jest przy mnie", "Lista urządzeń", "Szczegóły użytkownika", "jola"],
                answers=[["Login użytkownika", "jola"], ["Nazwa urządzenia", "tablet"]])
     o = r["out"]
     rec("MENU", not r["unused"] and "Gotowe: jola-tablet" in o and "Użytkownik: jola (aktywny)" in o, "dodanie, lista, szczegóły", r["unused"] or "")

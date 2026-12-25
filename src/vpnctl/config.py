@@ -38,7 +38,7 @@ class Paths:
             "ccd": "etc/openvpn/ccd", "certs": "etc/openvpn/certificates", "private": "etc/openvpn/private",
             "policy": "etc/openvpn/vpnctl-policy", "secrets": "var/lib/vpn-auth", "run": "run/vpnctl",
             "export": "run/vpnctl/export", "work": "run/vpnctl/work", "lock": "run/vpnctl/lock", "mgmt": "run/openvpn-server",
-            "network_nft": "etc/vpnctl/network.nft", "network_sysctl": "etc/vpnctl/network.sysctl",
+            "network_nft": "etc/vpnctl/network.nft", "network_sysctl": "etc/vpnctl/network.sysctl", "network_live": "var/lib/vpnctl/network.live",
         }
         if name not in table:
             raise AttributeError(name)

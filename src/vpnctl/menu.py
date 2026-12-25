@@ -36,6 +36,39 @@ def mode(term):
     return pick(term, "Metoda logowania (wybór jest obowiązkowy)", [(MODE_LABELS[m], m) for m in MODES])
 
 
+REACH = [("Cały ruch", "full"), ("Tylko wskazane sieci", "split")]
+
+
+def default_reach(ops):
+    from .cli import reach
+    from .network import describe
+    return reach(describe(ops.cfg, {})).removesuffix(" (domyślne)")
+
+
+def own_options(term, traffic):
+    """Opcje sieci jednego urządzenia. None, gdy zrezygnowano."""
+    if traffic == "default":
+        return []
+    out = [f"--traffic={traffic}"]
+    if traffic == "split" and (v := term.ask("Sieci po spacji, np. 10.20.0.0/16 (Enter = sieci domyślne): ")):
+        out.append(f"--routes={v}")
+    if v := term.ask("Serwery DNS po spacji (Enter = jak dla wszystkich, none = bez DNS): "):
+        out.append(f"--dns={v}")
+    return out
+
+
+def device_network(ops, term):
+    from .cli import render
+    cn = device(ops, term)
+    if not cn:
+        return None
+    term.tell("\n" + render("network device", ops.device_network(cn)))
+    v = pick(term, "Co ma iść przez VPN", [*REACH, ("Jak dla wszystkich", "default")])
+    if not v or v == "default":
+        return v and ["network", "device", cn, v]
+    return ["network", "device", cn, v, *own_options(term, v)[1:]]
+
+
 def add(ops, term):
     login, name = term.ask("Login użytkownika: "), term.ask("Nazwa urządzenia, np. laptop: ")
     m = mode(term)
@@ -43,12 +76,16 @@ def add(ops, term):
         return None
     ip = term.ask("Adres VPN (Enter = automatycznie): ") or "auto"
     days = term.ask(f"Ważność w dniach (Enter = {ops.cfg.days}): ")
+    n = pick(term, "Co ma iść przez VPN", [(f"Jak dla wszystkich: {default_reach(ops)}", "default"), *REACH])
+    own = n and own_options(term, n)
+    if own is None:
+        return None
     from .config import NEEDS
     remote = NEEDS[m][1] and ops.missing_factors(login, m)[1] and pick(term, "Kod TOTP", [("Użytkownik jest przy mnie, pokaż QR teraz", ""), ("Zapisz QR do pliku, przekażę go sam", "png")])
     if remote is None:
         return None
     # Znak = chroni przed wartością zaczynającą się od myślnika
-    return ["add", f"--device={name}", f"--auth={m}", f"--ip={ip}"] + ([f"--days={days}"] if days else []) + ([f"--totp-file={remote}"] if remote else []) + ["--", login]
+    return ["add", f"--device={name}", f"--auth={m}", f"--ip={ip}"] + ([f"--days={days}"] if days else []) + ([f"--totp-file={remote}"] if remote else []) + own + ["--", login]
 
 
 def with_device(*cmd, status=None):
@@ -76,7 +113,7 @@ def network(ops, term):
     from .cli import render
     term.tell("\n" + render("network show", ops.network_show()))
     what = pick(term, "Zmień", [("Cały ruch przez VPN", "full"), ("Przez VPN tylko sieci firmowe", "split"), ("Serwery DNS dla klientów", "dns"), ("Domena wyszukiwania", "domain"), ("Sieci firmowe", "routes"),
-                                ("Włącz przekazywanie i NAT", "on"), ("Wyłącz przekazywanie i NAT", "off"), ("Inny tryb dla jednego urządzenia", "device"), ("Przywróć ustawienia domyślne", "reset")])
+                                ("Włącz przekazywanie i NAT", "on"), ("Wyłącz przekazywanie i NAT", "off"), ("Ustawienia jednego urządzenia", "device"), ("Przywróć ustawienia domyślne", "reset")])
     if what in ("full", "split"):
         return ["network", "set", f"--traffic={what}"]
     if what in ("on", "off"):
@@ -85,9 +122,7 @@ def network(ops, term):
         v = term.ask({"dns": "Adresy DNS po spacji", "domain": "Domena, np. firma.lan", "routes": "Sieci po spacji, np. 10.20.0.0/16"}[what] + " (none = usuń, Enter = bez zmian): ")
         return v and ["network", "set", f"--{what}={v}"]
     if what == "device":
-        cn = device(ops, term)
-        v = cn and pick(term, "Tryb ruchu", [("Cały ruch przez VPN", "full"), ("Tylko sieci firmowe", "split"), ("Jak dla wszystkich", "default")])
-        return v and ["network", "device", cn, v]
+        return device_network(ops, term)
     return what and ["network", "reset"]
 
 
@@ -127,7 +162,8 @@ MENU = [
     ("CA na tym serwerze: podpisz oczekujące i odśwież CRL", fixed("ca", "sign")),
     ("Ważność tokenu sesji", token),
     ("Kontrola spójności", fixed("audit")),
-    ("Sieć: DNS, cały ruch przez VPN, NAT", network),
+    ("Sieć dla wszystkich: DNS, cały ruch przez VPN, NAT", network),
+    ("Sieć jednego urządzenia: cały ruch albo wskazane sieci", device_network),
 ]
 
 

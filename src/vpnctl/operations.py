@@ -374,11 +374,26 @@ class Operations:
     def _publish(self, cn, enabled):
         """Pliki urządzenia od nowa z rejestru."""
         d = self.reg.device(cn)
+        if enabled:
+            self._rules()  # najpierw zapora: bez jej reguł nie ma dostępu
         if d["sha256"] and d["ip"]:
             policy.put_ccd(self.paths, self.cfg, self.reg, d)
             policy.put_device(self.paths, self.cfg, d, d["sha256"], enabled)
         else:
             policy.deny_device(self.paths, cn)
+
+    def _rules(self, partial=None):
+        """Reguły zapory z rejestru. Z partial błąd nie przerywa odbierania dostępu, tylko oznacza stan częściowy."""
+        if self.cfg.nat != "on":
+            return
+        try:
+            if self.system.rules_problem(self._ruleset()):
+                self._gateway()
+            self.step("rules")
+        except VpnctlError as e:
+            if partial is None:
+                raise
+            partial.append(f"Nie udało się zmienić reguł zapory: {e}")
 
     # --- dodawanie ----------------------------------------------------------
     def plan_add(self, login, name, mode, ip, days):
@@ -396,7 +411,7 @@ class Operations:
         return {"cn": cn, "login": login, "device": name, "auth": mode, "ip": ipam.choose(self.cfg, self.reg, self.paths.ccd, ip),
                 "days": days, "new_user": u is None, "needs_password": need[0], "needs_totp": need[1]}
 
-    def add(self, login, name, mode, ip="auto", days=None, creds=None, description=""):
+    def add(self, login, name, mode, ip="auto", days=None, creds=None, description="", own=None):
         creds = creds or {}
         with self.lock():
             plan = self.plan_add(login, name, mode, ip, days)
@@ -408,6 +423,7 @@ class Operations:
                     addr = ipam.choose(self.cfg, self.reg, self.paths.ccd, ip)
                     did = self.reg.insert("devices", user_id=uid, name=name, cn=cn, mode=mode, status="pending", created=now(), updated=now())
                     self.reg.insert("ip_reservations", ip=addr, device_id=did, state="assigned", assigned_at=now(), assigned_by=self.reg.actor)
+                    self._save_own(did, own or {})
                     self.reg.update("operations", op, phase="reserved", data=json.dumps({"device_id": did, "new_user": u is None}))
                 try:
                     self.step("reserved")
@@ -428,6 +444,7 @@ class Operations:
             d = self.reg.one("SELECT * FROM devices WHERE id=?", did)
             self.reg.db.execute("DELETE FROM ca_requests WHERE device_id=?", (did,))
             self.reg.db.execute("DELETE FROM ip_reservations WHERE device_id=?", (did,))
+            self._save_own(did, dict.fromkeys(network.OWN))
             self.reg.db.execute("DELETE FROM devices WHERE id=?", (did,))
             if new_user and not self.reg.one("SELECT 1 FROM devices WHERE user_id=?", d["user_id"]):
                 credentials.drop_password(self.paths, d["user_id"])
@@ -461,6 +478,7 @@ class Operations:
         self._revoke(d["id"], "keyCompromise")
         self.reg.update("devices", d["id"], version=d["version"] + 1, updated=now())
         self._kill({d["cn"]}, True, partial)
+        self._rules(partial)
 
     def renew(self, cn, days=None):
         """Nowy certyfikat dla tego samego klucza, z zapisanego CSR. Użytkownik podmienia tylko blok <cert>."""
@@ -486,6 +504,7 @@ class Operations:
                 self.reg.update("devices", d["id"], status="disabled", version=d["version"] + 1, updated=now())
                 self._publish(cn, False)
                 n = self._kill({cn}, True, partial)
+                self._rules(partial)
                 self._done(op, "device-disable", cn, partial, sessions=n)
         return {"cn": cn, "status": "disabled", "sessions_closed": n}
 
@@ -512,6 +531,7 @@ class Operations:
                 self.step("denied")
                 self.reg.update("users", u["id"], status="disabled", version=u["version"], updated=now())
                 n = self._kill({d["cn"] for d in self.reg.devices(u["id"])}, True, partial)
+                self._rules(partial)
                 self._done(op, "user-disable", login, partial, sessions=n)
         return {"login": login, "status": "disabled", "sessions_closed": n}
 
@@ -520,6 +540,7 @@ class Operations:
             u = self.reg.user(login)
             with self._op("user-enable", login, user_id=u["id"]) as op:
                 self.reg.update("users", u["id"], status="active", updated=now())
+                self._rules()
                 policy.put_user(self.paths, self.reg.user(login), True)
                 self._done(op, "user-enable", login)
         return {"login": login, "status": "active",
@@ -539,10 +560,8 @@ class Operations:
         with self.reg.tx():
             self.reg.db.execute("UPDATE ip_reservations SET state='retired', retired_at=? WHERE device_id=? AND state='assigned'", (now(), d["id"]))
             self.reg.update("devices", d["id"], status="removed", updated=now())
-        if network.override(self.reg, d["id"]):
-            self.reg.db.execute("DELETE FROM meta WHERE key=?", (f"traffic:{d['id']}",))
-            if self.cfg.nat == "on":
-                self._gateway()
+            self._save_own(d["id"], dict.fromkeys(network.OWN))
+        self._rules(partial)
         return n
 
     def device_remove(self, cn):
@@ -665,6 +684,7 @@ class Operations:
                 raise VpnctlError(f"{r['cn']} ma niedokończoną operację. Sprawdź vpnctl audit.", 3)
             if any(s["ip"] == ip for s in self.sessions.list()):
                 raise VpnctlError(f"Adres {ip} jest używany przez aktywną sesję.", 3)
+            self._rules()  # adres wraca do puli dopiero, gdy zapora na pewno go nie zna
             with self._op("ip-release", ip) as op:
                 self.reg.update("ip_reservations", r["id"], state="released", released_at=now(), released_by=self.reg.actor)
                 self._done(op, "ip-release", ip, previous_cn=r["cn"])
@@ -699,77 +719,110 @@ class Operations:
     NETWORK = ("traffic", "dns", "domain", "routes", "nat")
 
     def network_show(self):
-        c = self.cfg
-        own = self.reg.all("SELECT d.cn, m.value FROM meta m JOIN devices d ON m.key='traffic:'||d.id WHERE d.status!='removed' ORDER BY d.cn")
-        out = {"traffic": c.traffic, "dns": [str(x) for x in c.dns], "domain": c.domain, "routes": [str(x) for x in c.routes], "nat": c.nat or "off", "devices": {x["cn"]: x["value"] for x in own}}
+        c, own = self.cfg, network.own(self.reg)
+        out = {"traffic": c.traffic, "dns": [str(x) for x in c.dns], "domain": c.domain, "routes": [str(x) for x in c.routes], "nat": c.nat or "off",
+               "devices": {d["cn"]: network.describe(c, own[d["id"]]) for d in self.reg.devices() if d["id"] in own}}
         return out | {"problems": self.gateway_problems()}
 
-    def gateway_problems(self):
-        return self.system.problems(network.ruleset(self.cfg, network.any_full(self.cfg, self.reg)), network.tun(self.cfg)) if self.cfg.nat == "on" else []
+    def _ruleset(self):
+        return network.ruleset(self.cfg, self.reg.devices(), network.own(self.reg))
 
-    def network_plan(self, device=None, value=None, reset=False, **new):
-        """Sprawdza zmianę i opisuje jej skutki. Niczego nie zmienia."""
+    def _save_own(self, device_id, values):
+        """None usuwa własne ustawienie, więc wraca domyślne."""
+        for k, v in values.items():
+            self.reg.db.execute("DELETE FROM meta WHERE key=?", (f"{k}:{device_id}",))
+            if v is not None:
+                self.reg.db.execute("INSERT INTO meta VALUES(?,?)", (f"{k}:{device_id}", network.text(v)))
+
+    def gateway_problems(self):
+        return self.system.problems(self._ruleset(), network.tun(self.cfg)) if self.cfg.nat == "on" else []
+
+    def network_plan(self, device=None, own=None, reset=False, fresh=None, **new):
+        """Sprawdza zmianę i opisuje jej skutki. Niczego nie zmienia.
+
+        own: ustawienia istniejącego urządzenia device, None w wartości przywraca domyślne. fresh: ustawienia urządzenia, które dopiero powstanie.
+        """
         old, cfg = self.cfg, copy.copy(self.cfg)
         if reset:
             new = {"traffic": "split", "dns": (), "domain": "", "nat": ""}
         for k, v in new.items():
             setattr(cfg, k, v)
-        full = network.any_full(cfg, self.reg) and not reset or value == "full"
-        if not cfg.nat and not reset and network.needs_gateway(cfg, full) and (device or {"traffic", "dns", "routes"} & set(new)):
+        devs, was = self.reg.devices(), network.own(self.reg)
+        mine = {} if reset else {k: dict(v) for k, v in was.items()}
+        one = None
+        if device:
+            d = self.reg.device(device)
+            one = {k: v for k, v in (mine.get(d["id"], {}) | own).items() if v is not None}
+            mine[d["id"]] = one
+        elif fresh is not None:
+            one = fresh
+        every = [cfg] + [network.effective(cfg, mine.get(d["id"], {})) for d in devs] + ([network.effective(cfg, one)] if one is not None else [])
+        needed = any(map(network.needs_gateway, every))
+        asked = {k for k, v in (own or fresh or {}).items() if v is not None} | set(new)
+        if not cfg.nat and not reset and needed and {"traffic", "dns", "routes"} & asked:
             cfg.nat = "on"
         try:
-            check_network(cfg)
+            for c in every:
+                check_network(c)
         except ValueError as e:
             raise VpnctlError(f"Nieprawidłowe ustawienie: {e}.", 2)
         if cfg.nat == "on":
-            self.system.check(network.ruleset(cfg, full))
-        if device:
-            self.reg.device(device)
+            self.system.check(network.ruleset(cfg, devs, mine))
         try:
             live = {s["cn"] for s in self.sessions.list()}
         except VpnctlError:
             live = set()
         restart = cfg.routes != old.routes
-        ccd = any(getattr(cfg, k) != getattr(old, k) for k in ("traffic", "dns", "domain"))
+        hit = live if restart else {d["cn"] for d in devs if d["cn"] in live and d["ip"] and policy.ccd_text(cfg, self.reg, d, mine.get(d["id"], {})) != policy.ccd_text(old, self.reg, d, was.get(d["id"], {}))}
         note = []
         if (cfg.nat == "on") != (old.nat == "on"):
             note.append("Serwer zacznie przekazywać pakiety klientów i robić NAT. Reguły są w osobnej tablicy nftables vpnctl, inne zostają bez zmian." if cfg.nat == "on" else
-                        "Serwer przestanie przekazywać ruch klientów VPN i robić NAT.")
-        if cfg.nat != "on" and network.needs_gateway(cfg, full) and not reset:
-            note.append("NAT w vpnctl jest wyłączony: przekazywanie pakietów, NAT i blokady musisz ustawić samodzielnie.")
+                        "Serwer przestanie przekazywać ruch klientów VPN, robić NAT i pilnować, dokąd które urządzenie ma dostęp.")
+        if cfg.nat != "on" and needed and not reset:
+            note.append("NAT w vpnctl jest wyłączony: przekazywanie pakietów, NAT i blokady, także dla pojedynczych urządzeń, musisz ustawić samodzielnie.")
         if cfg.nat == "on":
             note += [f"{d} Potrzebne polecenie: {' ; '.join(c)}" for d, c in self.system.blockers(network.tun(cfg))]
-        if full and not cfg.dns:
-            note.append("Bez --dns klient użyje swojego dotychczasowego DNS, więc zapytania mogą omijać VPN.")
-        if (x := network.home_conflicts(cfg.routes)) and "routes" in new:
+        shown = network.effective(cfg, one) if one is not None else cfg
+        if any(c.traffic == "full" and not c.dns for c in ([shown] if one is not None else every)):
+            note.append("Bez własnego DNS klient w trybie full użyje swojego dotychczasowego, więc zapytania mogą omijać VPN.")
+        if one is not None and not network.needs_gateway(shown):
+            note.append("To urządzenie nie ma żadnej sieci: połączy się, ale dotrze tylko do samego serwera VPN.")
+        if (x := network.home_conflicts(shown.routes)) and "routes" in asked:
             note.append(f"Sieć {', '.join(x)} jest częsta w domach. Klient z taką samą siecią w domu może nie dotrzeć do firmowej.")
-        if (restart or ccd or device or reset) and live:
-            note.append(f"Połączone urządzenia ({len(live)}) rozłączą się i same połączą ponownie." if restart else f"Połączone urządzenia, których dotyczy zmiana, rozłączą się i same połączą ponownie (teraz połączonych: {len(live)}).")
+        kept = [d["cn"] for d in devs if set(was.get(d["id"], {})) & set(new)]
+        if kept:
+            note.append(f"Własne ustawienia {'stracą' if reset else 'zachowają'}: {', '.join(kept[:10])}{f' i {len(kept) - 10} innych' if len(kept) > 10 else ''}.")
+        if hit:
+            note.append(f"Połączone urządzenia ({len(hit)}) rozłączą się i same połączą ponownie.")
         return cfg, note
 
-    def network_set(self, device=None, value=None, reset=False, **new):
+    def network_set(self, device=None, own=None, reset=False, **new):
         """Zapisuje ustawienia, a potem doprowadza system do zgodności z nimi. Po przerwaniu to samo robi recover."""
-        cfg, _ = self.network_plan(device, value, reset, **new)
         with self.lock():
+            cfg, _ = self.network_plan(device, own, reset, **new)
             with self._op("network", device or "settings") as op:
-                if device:
-                    key = f"traffic:{self.reg.device(device)['id']}"
-                    if value == "default":
-                        self.reg.db.execute("DELETE FROM meta WHERE key=?", (key,))
-                    else:
-                        self.reg.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, value))
-                if reset:
-                    self.reg.db.execute("DELETE FROM meta WHERE key LIKE 'traffic:%'")
+                with self.reg.tx():
+                    if device:
+                        self._save_own(self.reg.device(device)["id"], own)
+                    if reset:
+                        for i in network.own(self.reg):
+                            self._save_own(i, dict.fromkeys(network.OWN))
                 text = {"traffic": cfg.traffic if cfg.traffic != "split" else None, "domain": cfg.domain or None, "nat": cfg.nat or None,
-                        "dns": " ".join(map(str, cfg.dns)) or None, "routes": " ".join(map(str, cfg.routes))}
-                set_options(self.paths.config, "network", text)
+                        "dns": network.text(cfg.dns) or None, "routes": network.text(cfg.routes)}
+                if not device or cfg.nat != self.cfg.nat:
+                    set_options(self.paths.config, "network", text)
                 for k in self.NETWORK:
                     setattr(self.cfg, k, getattr(cfg, k))
                 self.step("saved")
                 partial = []
                 n = self._converge(partial)
-                self._done(op, "network", device or "settings", partial, **{k: v or "" for k, v in text.items()}, **({"device_traffic": value} if device else {}))
-        return self.network_show() | {"reconnected": n}
+                details = {f"device_{k}": "default" if v is None else network.text(v) for k, v in own.items()} if device else {k: v or "" for k, v in text.items()}
+                self._done(op, "network", device or "settings", partial, **details)
+        return (self.device_network(device) if device else self.network_show()) | {"reconnected": n}
+
+    def device_network(self, cn):
+        d = self.reg.device(cn)
+        return {"cn": cn, "ip": d["ip"], **network.describe(self.cfg, network.own(self.reg).get(d["id"], {})), "enforced": self.cfg.nat == "on", "problems": self.gateway_problems()}
 
     def network_apply(self):
         """Ustawienia z pliku konfiguracyjnego, także po ręcznej zmianie albo aktualizacji programu."""
@@ -784,7 +837,7 @@ class Operations:
             if not self.reg.one("SELECT 1 FROM meta WHERE key='ip_forward_before'"):
                 self.reg.db.execute("INSERT INTO meta VALUES('ip_forward_before',?)", (self.system.forwarding(),))
             self.step("forward-noted")
-            self.system.enable(network.ruleset(self.cfg, network.any_full(self.cfg, self.reg)))
+            self.system.enable(self._ruleset())
         elif r := self.reg.one("SELECT value FROM meta WHERE key='ip_forward_before'"):
             self.system.disable(r["value"] == "0")
             self.step("gateway-off")
@@ -893,6 +946,7 @@ class Operations:
                     self._kill({x["cn"] for x in self.reg.devices(u["id"])}, not active, partial)
                     if o["kind"] == "user-remove":
                         nxt = f"vpnctl user remove {u['login']}"
+            self._rules(partial)
             if partial:
                 self.reg.finish(op_id, "failed", error=" ".join(partial)[:300])
                 raise VpnctlError(" ".join(partial), 6, operation=op_id)

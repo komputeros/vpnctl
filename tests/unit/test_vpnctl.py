@@ -1,6 +1,7 @@
 """I1 i I2 offline: rejestr, adresy, walidacja, operacje i przerwania. Bez roota, w katalogu tymczasowym."""
 import ipaddress
 import json
+import re
 import os
 import sqlite3
 import subprocess
@@ -97,7 +98,7 @@ class Base(unittest.TestCase):
         return c.exception
 
     def findings(self):
-        return sorted({f["code"] for f in audit.check(self.cfg, self.p, self.reg, self.ca)})
+        return sorted({f["code"] for f in audit.check(self.cfg, self.p, self.reg, self.ca, self.o.system)})
 
 
 class Data(Base):
@@ -449,16 +450,18 @@ class FakeSystem(network.System):
         super().__init__(paths)
         self.forward.parent.mkdir(parents=True)
         self.forward.write_text("0\n")
-        self.table, self.restarts, self.foreign = None, 0, {}
+        self.table, self.foreign, self.broken = None, {}, False
 
     def run(self, *a, data=None, ok=False):
-        if a[0] == "systemctl" and a[1] == "restart":
+        if self.broken and a[0] == "nft" and "-f" in a:
+            raise VpnctlError("nft: błąd", 5)
+        if a[:2] == ("systemctl", "restart") or a[:2] == ("nft", "-f"):
             self.table = self.nft.read_text()
             self.forward.write_text("1\n")
         elif a[:2] == ("nft", "delete"):
             self.table = None
-        code = 1 if a[:2] == ("nft", "list") and not self.table or a[:2] == ("systemctl", "is-active") else 0
-        return subprocess.CompletedProcess(a, code, json.dumps(self.foreign), "")
+        code = 1 if "table" in a and not self.table or a[:2] == ("systemctl", "is-active") and not (a[-1] == network.UNIT and self.table) else 0
+        return subprocess.CompletedProcess(a, code, self.table if "table" in a else json.dumps(self.foreign), "")
 
     def forward_configured(self):
         return False
@@ -500,7 +503,7 @@ class Network(Base):
         self.assertEqual(self.findings(), [])
         t = self.sys.table
         self.assertLess(t.index("10.20.0.0/16"), t.index("169.254.0.0/16"))
-        self.assertTrue(t.index('oifname "tun-vpnctl" reject') < t.index("ip saddr != 10.203.47.0/24 drop") < t.index("ip daddr { 10.20.0.0/16 } accept"))
+        self.assertTrue(t.index('oifname "tun-vpnctl" reject') < t.index("ip saddr != 10.203.47.0/24 drop") < t.index("ip saddr vmap"))
         self.o.add("nowy", "tel", "cert")
         self.assertIn("redirect-gateway", self.ccd("nowy-tel"))
         self.o.network_set(routes=())
@@ -517,7 +520,7 @@ class Network(Base):
 
     def test_device_override(self):
         self.s.live = [{"cn": "robert-laptop"}, {"cn": "ewa-tel"}]
-        self.assertEqual(self.o.network_set(device="ewa-tel", value="full")["reconnected"], 1)
+        self.assertEqual(self.o.network_set(device="ewa-tel", own={"traffic": "full"})["reconnected"], 1)
         self.assertEqual(self.s.live, [{"cn": "robert-laptop"}])
         self.assertIn("redirect-gateway", self.ccd("ewa-tel"))
         self.assertNotIn("redirect-gateway", self.ccd())
@@ -525,9 +528,84 @@ class Network(Base):
         self.o.device_remove("ewa-tel")
         self.assertNotIn("\t\taccept\n", self.sys.table)
         self.o.network_set(traffic="full")
-        self.o.network_set(device="robert-laptop", value="split")
+        self.o.network_set(device="robert-laptop", own={"traffic": "split"})
         self.assertEqual(self.ccd(), "ifconfig-push 10.203.47.10 255.255.255.0\n")
         self.assertEqual(self.findings(), [])
+
+    def reach(self, ip):
+        """Reguły, przez które przechodzi ruch z adresu, według tablicy wczytanej do atrapy. None: adresu nie ma."""
+        m = re.search(rf"{re.escape(ip)} : jump (p\d+)", self.sys.table)
+        return m and re.search(rf"chain {m[1]} {{\n(.*?)\t}}", self.sys.table, re.S)[1]
+
+    def test_three_kinds(self):
+        """Jeden cały ruch, drugi sieć A, trzeci sieć B. Każdy ma w zaporze tylko swoje."""
+        self.o.network_set(routes=self.net("10.20.0.0/16"), dns=self.net("10.20.0.53"))
+        text = self.conf.read_text()
+        self.add("jan", "pc", own={"routes": self.net("10.30.0.0/16"), "dns": self.net("10.30.0.53")})
+        self.o.network_set(device="ewa-tel", own={"traffic": "full"})
+        self.assertEqual(self.conf.read_text(), text)  # bez restartu serwera
+        a, full, b = map(self.reach, ("10.203.47.10", "10.203.47.11", "10.203.47.12"))
+        self.assertTrue("10.20.0.0/16" in a and "10.30" not in a and a.rstrip().endswith("admin-prohibited"))
+        self.assertTrue("10.30.0.0/16" in b and "10.20" not in b and "\taccept\n" not in b)
+        self.assertTrue(full.rstrip().endswith("\taccept") and "192.168.0.0/16" in full and "10.30.0.0/16" not in full)
+        c = self.ccd("jan-pc")
+        self.assertIn('push-remove "route 10.20.0.0 255.255.0.0"\npush "route 10.30.0.0 255.255.0.0"\npush "dhcp-option DNS 10.30.0.53"\n', c)
+        self.assertNotIn("10.20.0.53", c)
+        self.assertIs(self.allowed("jan-pc"), True)
+        self.assertEqual(self.o.device_network("jan-pc")["own"], ["routes", "dns"])
+        self.s.live = [{"cn": c} for c in ("robert-laptop", "ewa-tel", "jan-pc")]
+        self.assertEqual(self.o.network_set(dns=self.net("10.20.0.54"))["reconnected"], 2)  # jan ma własny DNS
+        self.o.network_set(device="jan-pc", own=dict.fromkeys(network.OWN))
+        self.assertEqual(self.reach("10.203.47.12"), self.reach("10.203.47.10"))
+        self.assertEqual((self.findings(), self.o.network_show()["devices"].keys()), ([], {"ewa-tel"}))
+
+    def test_rules_follow_access(self):
+        """Blokada, usunięcie i ponowne użycie adresu. Reguły ma tylko ten, kto ma dostęp."""
+        self.o.network_set(routes=self.net("10.20.0.0/16"))
+        self.o.network_set(device="robert-laptop", own={"traffic": "full"})
+        ip = "10.203.47.10"
+        for off, on in ((lambda: self.o.device_disable("robert-laptop"), lambda: self.o.device_enable("robert-laptop")), (lambda: self.o.user_disable("robert"), lambda: self.o.user_enable("robert")),
+                        (lambda: self.o.rekey("robert-laptop", lost=True), lambda: None)):
+            off()
+            if on() is None:
+                break
+            self.assertIn("\taccept\n", self.reach(ip))
+        self.o.device_disable("robert-laptop")
+        self.assertIsNone(self.reach(ip))
+        self.assertEqual(self.findings(), [])
+        self.o.device_remove("robert-laptop")
+        self.assertEqual(network.own(self.reg), {})
+        self.o.ip_release(ip)
+        self.add("nowy", "pc", ip=ip)
+        self.assertNotIn("\taccept\n", self.reach(ip))
+        self.assertEqual(self.ccd("nowy-pc"), f"ifconfig-push {ip} 255.255.255.0\n")
+
+    def test_broken_firewall_gives_nothing(self):
+        self.o.network_set(routes=self.net("10.20.0.0/16"))
+        self.o.device_disable("ewa-tel")
+        before, ccd = self.sys.table, self.ccd()
+        self.sys.broken = True
+        self.fails(5, self.o.network_set, device="robert-laptop", own={"traffic": "full"})
+        self.fails(5, self.o.device_enable, "ewa-tel")
+        self.assertEqual((self.sys.table, self.ccd()), (before, ccd))
+        self.assertEqual(self.allowed("ewa-tel"), "device_disabled")
+        self.fails(6, self.o.device_disable, "robert-laptop")  # odebranie dostępu działa mimo błędu zapory
+        self.assertEqual(self.allowed("robert-laptop"), "device_disabled")
+        self.assertIn("firewall", self.findings())
+        self.sys.broken = False
+        for o in self.reg.all("SELECT id FROM operations WHERE status='failed' ORDER BY started"):
+            self.o.recover(o["id"])
+        self.assertIsNone(self.reach("10.203.47.10"))
+        self.assertEqual(self.findings(), [])
+
+    def test_audit_sees_live_rules(self):
+        self.o.network_set(routes=self.net("10.20.0.0/16"))
+        good = self.sys.table
+        self.sys.table = good.replace("10.20.0.0/16 } accept", "10.0.0.0/8 } accept")
+        self.assertEqual(self.findings(), ["firewall"])
+        self.sys.table = good
+        self.reg.db.execute("INSERT INTO meta VALUES('traffic:999','full')")
+        self.assertEqual(self.findings(), ["network_unknown"])
 
     def test_explicit_nat_off(self):
         self.o.network_set(nat="off")
@@ -539,7 +617,7 @@ class Network(Base):
     def test_bad_values(self):
         for kw in ({"dns": self.net("127.0.0.1")}, {"dns": self.net("10.203.47.9")}, {"domain": 'x" y'}, {"domain": "a..b"}, {"routes": self.net("10.203.0.0/16")}, {"routes": self.net("0.0.0.0/0")}):
             self.fails(2, self.o.network_set, **kw)
-        self.fails(2, self.o.network_set, device="nie-ma", value="full")
+        self.fails(2, self.o.network_set, device="nie-ma", own={"traffic": "full"})
         self.assertIsNone(self.sys.table)
 
     def test_interrupted(self):
@@ -552,7 +630,7 @@ class Network(Base):
             o.system = self.sys
             op = self.reg.one("SELECT id FROM operations WHERE status='running'")["id"]
             o.recover(op)
-            self.assertEqual([], [f["code"] for f in audit.check(cfg, self.p, self.reg, self.ca)], at)
+            self.assertEqual([], [f["code"] for f in audit.check(cfg, self.p, self.reg, self.ca, self.sys)], at)
             self.assertEqual((o.gateway_problems(), self.sys.forwarding()), ([], "1"), at)
             self.o.network_set(routes=())
             self.at = "gateway-off"
@@ -886,13 +964,38 @@ class Interface(Base):
         self.assertEqual(self.run_cli("settings", "token-lifetime", "1h")[0], 2)  # skrócenie wymaga potwierdzenia
         self.assertEqual(self.run_cli("settings", "token-lifetime", "1h", "--yes")[0], 0)
 
+    def test_device_network(self):
+        self.o.system = FakeSystem(self.p)
+        base = ("add", "ola", "--device", "pc", "--auth", "cert")
+        self.assertEqual(self.run_cli(*base, "--traffic", "full")[0], 2)  # włączenie NAT wymaga potwierdzenia
+        self.assertEqual(self.run_cli(*base, "--routes", "10.20.0.1/16", "--yes")[0], 2)
+        self.assertEqual(self.reg.devices(), [])
+        self.assertEqual(self.run_cli(*base, "--traffic", "full", "--dry-run")[0], 0)
+        self.assertEqual(self.run_cli(*base, "--traffic", "full", "--dns", "1.1.1.1", "--yes")[0], 0)
+        self.assertEqual(self.run_cli("add", "jan", "--device", "pc", "--auth", "cert", "--routes", "10.30.0.0/16")[0], 0)
+        c, out, _ = self.run_cli("list")
+        self.assertRegex(out, r"jan-pc .* 10\.30\.0\.0/16 \(własne\)")
+        self.assertRegex(out, r"ola-pc .* cały ruch \(własne\)")
+        self.assertIn("DNS: 1.1.1.1 (własne)", self.run_cli("show", "ola")[1])
+        net = lambda *a: json.loads(self.run_cli("network", "device", "jan-pc", *a, "--json")[1])["data"]
+        self.assertEqual((net()["routes"], net()["own"], net()["traffic"]), (["10.30.0.0/16"], ["routes"], "split"))
+        self.assertEqual(net("--dns", "10.30.0.53", "--yes")["routes"], ["10.30.0.0/16"])
+        self.assertEqual(self.run_cli("network", "device", "jan-pc", "default", "--dns", "1.1.1.1")[0], 2)
+        self.assertEqual(net("default", "--yes")["own"], [])
+        self.assertEqual(self.findings(), [])
+        #                         sieć jednego urządzenia, jan-pc, wskazane sieci
+        c, out, err = self.run_cli("menu", answers=["27", "1", "2", "10.40.0.0/16", "", "0"])
+        self.assertEqual(net()["routes"], ["10.40.0.0/16"], out + err)
+        c, out, err = self.run_cli("menu", answers=["1", "iza", "pc", "1", "", "", "3", "10.50.0.0/16", "none", "0"])
+        self.assertIn('push "route 10.50.0.0 255.255.0.0"', (self.p.ccd / "iza-pc").read_text(), out + err)
+
     def test_menu(self):
         #                      dodaj, login, urządzenie, metoda, ip, dni; lista; token; koniec
-        c, out, err = self.run_cli("menu", answers=["1", "ewa", "tel", "1", "", "", "2", "24", "24h", "0"])
+        c, out, err = self.run_cli("menu", answers=["1", "ewa", "tel", "1", "", "", "1", "2", "24", "24h", "0"])
         self.assertEqual((c, err), (0, ""))
         self.assertIn("ewa-tel", out)
         self.assertEqual(self.cfg.token_seconds, 86400)
-        self.run_cli("menu", answers=["1", "-x", "tel", "1", "", "", "0"])
+        self.run_cli("menu", answers=["1", "-x", "tel", "1", "", "", "1", "0"])
         self.run_cli("menu", answers=["1", "jan", "tel", "0", "0"])  # bez metody nic nie powstaje
         self.assertEqual(len(self.reg.devices()), 1)
 
