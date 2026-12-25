@@ -37,7 +37,7 @@ Testy w kontenerach używają prawdziwego serwera i klienta OpenVPN. Najpierw pr
 | `make lab-auth ID=NUMER TOKENS=1` | Cztery metody logowania i próby obejścia. Bez `TOKENS` wariant bez tokenów | 5 min |
 | `make lab-i2 ID=NUMER` | Polecenia i menu, CA na serwerze, przerwane operacje | 8 min |
 | `make lab-i3 ID=NUMER` | Osobna CA, TOTP z pliku, alarmy, aktualizacja i wycofanie | 6 min |
-| `make lab-net ID=NUMER` | DNS, NAT, izolacja, trzech różnych klientów naraz, aktualizacje z 0.4.0 i 0.5.0 | 10 min |
+| `make lab-net ID=NUMER` | DNS, NAT, izolacja, trzech różnych klientów naraz, cudza maskarada z iptables, nft i ufw, aktualizacje z 0.4.0, 0.5.0 i 0.6.0. `python3 lab/net.py --id NUMER --part zapory` sprawdza firewalld i Dockera, doinstalowując je w labie | 25 min |
 | `make lab-token ID=NUMER` | Ważność logowania | 10 min |
 | `make lab-examples ID=NUMER` | Każde polecenie z [przykładów](PRZYKLADY.md) i jego wynik | 13 min |
 | `make lab-guide IMAGE=images:debian/13 CA=separate` | Dosłowna próba [Startu](START.md) i strony [po instalacji](WDROZENIE.md) na nowych kontenerach. `CA=separate` albo `local` | 10 min |
