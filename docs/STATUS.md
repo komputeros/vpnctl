@@ -1,49 +1,59 @@
 # Stan prac
 
-Data: 24.12.2026. Gotowe: laboratorium, logowanie, rejestr, polecenia i menu (L0–L2, I1, I2) oraz minimalny instalator z [instrukcją wdrożenia](WDROZENIE.md). Etap I3 nie jest rozpoczęty. To prototyp po testach w kontenerach. Braki przed produkcją wymienia „Zanim wdrożysz” w instrukcji.
+Data: 25.12.2026. Gotowe: laboratorium, logowanie, rejestr, polecenia i menu, CA w dwóch wariantach, TOTP dla osób zdalnych, alarmy oraz podpisane wydania z aktualizacją i wycofaniem (L0–L2, I1–I3, większość I4 i I5). [Instrukcja wdrożenia](WDROZENIE.md) obejmuje oba warianty CA. Wszystko sprawdzono w kontenerach, nie na docelowym serwerze.
 
 ## Środowisko
 
-Host: Linux Mint 22.3, jądro 6.8.0-163, LXD 6.10.3 (snap), bez sudo. Każdy lab to trzy nieuprzywilejowane kontenery: `srv`, `c1`, `c2`. TUN działa bez zmian uprawnień. Moduł DCO jest niedostępny.
+Host: Linux Mint 22.3, jądro 6.8.0-163, LXD 6.10.3 (snap), bez sudo. Każdy lab to nieuprzywilejowane kontenery `srv`, `c1`, `c2`, a przy osobnej CA także `ca`. TUN działa bez zmian uprawnień. Moduł DCO jest niedostępny.
 
 | | Ubuntu 24.04.5 | Ubuntu 26.04.1 | Debian 13 |
 |---|---|---|---|
-| Lab | e5d914 | 5d9314 | f3526a |
+| Lab | c96f30 | 5d9314 | f3526a |
 | openvpn | 2.6.19 | 2.7.0 | 2.6.14 |
 | openssl | 3.0.13 | 3.5.5 | 3.5.10 |
-| easy-rsa | 3.1.7 | 3.2.5 | 3.2.2 |
 | libpam-google-authenticator | 20191231 | 20250213 | 20191231 |
 
-## Wyniki końcowe: I1, I2 i instrukcja
+Lab e5d914 (Ubuntu 24.04) ma nadal wersję 0.3.0 i jest do prób ręcznych.
 
-Kod: commit `c2a02a6`, vpnctl 0.3.0. Commit `11219b8` zmienia tylko sprzątanie w skrypcie laboratorium, a vpnctl jest ten sam. Na nim wykonano testy vpnctl na Ubuntu 24.04, testy ważności logowania i pomiary M01.
+## Wyniki końcowe
+
+Kod: commit `d6fe8a4`, vpnctl 0.4.0. Późniejsze commity zmieniają tylko jeden test jednostkowy i dokumentację.
 
 | Testy | Ubuntu 24.04 | Ubuntu 26.04 | Debian 13 |
 |---|---|---|---|
-| Jednostkowe, na hoście | 57 z 57 | – | – |
-| Logowanie: macierz 4 × 4, A01–A07, kontrole | 2 × 88 z 88 | 2 × 88 z 88 | 2 × 88 z 88 |
-| vpnctl (`make lab-i2`) | 89 z 89 | 89 z 89 | 89 z 89 |
+| Jednostkowe, na hoście | 63 z 63 | – | – |
+| L1: tunel, stały IP, odmowy | 7 z 7 | 7 z 7 | 7 z 7 |
+| Logowanie, z tokenami i bez (`make lab-auth`) | 2 × 88 z 88 | 2 × 88 z 88 | 2 × 88 z 88 |
+| CA na serwerze, polecenia i menu (`make lab-i2`) | 89 z 89 | 89 z 89 | 89 z 89 |
+| Osobna CA, TOTP z pliku, alarmy, aktualizacja (`make lab-i3`) | 53 z 53 | 53 z 53 | 53 z 53 |
 | Ważność logowania i A10 (`make lab-token`) | 12 z 12 | 12 z 12 | 12 z 12 |
-| M01: wpływ logowań na inną sesję | PASS, przerwa do 0,26 s | PASS, przerwa do 0,21 s | PASS, przerwa do 0,24 s |
-| Instrukcja wdrożenia na czystym systemie | 31 z 31 | NOT RUN | 31 z 31 |
+| M01: wpływ logowań na inną sesję | PASS | PASS | PASS |
+| Instrukcja, osobna CA | 51 z 51 | NOT RUN | 51 z 51 |
+| Instrukcja, CA na serwerze | 41 z 41 | NOT RUN | 41 z 41 |
 
-Logowanie sprawdzono dwa razy: z tokenami sesji i bez nich.
+W pierwszym przebiegu kompletu jeden test jednostkowy zakończył się błędem z powodu literówki w samym teście. Po poprawce cały zestaw jednostkowy przeszedł.
 
-Zestaw vpnctl obejmuje A08 (usunięta, nieczytelna, uszkodzona i nieważna CRL podczas pracy), A09, N01–N07, P04, S02–S04, menu i wszystkie polecenia. P01–P03, S01 i S05 są sprawdzone częściowo, ich pełna wersja należy do I3 i I4. Test ważności obejmuje skrócenie i wydłużenie czasu przy trwających sesjach, 75 s bez sieci i restart OpenVPN (A10).
+| Scenariusz planu | Wynik | Co sprawdzono |
+|---|---|---|
+| P01 | PASS | `renew`, `rekey`, `rekey --lost`: stały IP, stary certyfikat odrzucony |
+| P02 | PASS | Maszyna CA wyłączona, a w wariancie lokalnym brak hasła: dostęp odebrany od razu, unieważnienie po powrocie |
+| P03 | PASS | Usuwanie po terminie, brak kopii kluczy klienta po przerwanym wydaniu |
+| P04 | PASS | Blokada konta z dwiema sesjami |
+| S03 | PASS | SIGKILL w trakcie dodawania i importu, także przerwana aktualizacja |
+| S06 | PASS | Instalacja, aktualizacja, wycofanie, zepsute wydanie, zły podpis. Blokady i unieważnienia zostają |
+| S07 | PASS | Logowanie przy wyłączonej maszynie CA, z zainstalowanego wydania. Komputera administratora nie wyłączano, bo steruje testem |
+| S01, S05 | częściowo | Konta usług, zwykły użytkownik i grupa monitoringu; dziennik, argv, środowisko, baza i pliki |
 
-**NOT RUN:** S06–S08, klient na hoście, OpenVPN Connect na Windows, Androidzie i iOS, IPv6, serwer poza kontenerem.
+**NOT RUN:** S08, klient na hoście, OpenVPN Connect na Windows, Androidzie i iOS, IPv6, serwer poza kontenerem, próba odtworzenia ze starszej kopii, przejście z CA lokalnej na osobną (krok 14 instrukcji jest tylko opisany).
 
-### Błędy znalezione i naprawione
+### Błędy znalezione i naprawione w tym etapie
 
-- Nagłe przerwanie podpisu certyfikatu psuło bazę Easy-RSA. vpnctl naprawia ją teraz sam.
-- Przy braku pliku CRL OpenVPN używał listy z pamięci. Teraz logowanie jest odrzucane.
-- Dwa polecenia naraz dawały błąd listy sesji, a rozłączenie przy obciążeniu mogło zgłosić niepowodzenie. Wykryte na `ebf70e0` (Ubuntu 26.04: 76 PASS, 2 przerwane grupy).
-- Paczka wydania miała prawo zapisu dla grupy, więc instalator ją odrzucał.
-- Instrukcja odtwarzania kopii przenosiła dwa katalogi o tej samej nazwie w jedno miejsce.
+- Instalator tworzył `/usr/local/libexec` z prawami 700. Na czystym Ubuntu 24.04 każde logowanie było odrzucane. `doctor` teraz to sprawdza.
+- Po przerwaniu wydania w chwili przełączenia nowy certyfikat trafiał na listę do unieważnienia.
+- Po zabitym imporcie lub aktualizacji zostawały katalogi robocze.
+## Rozbicie testów logowania (L0–L2)
 
-## Wyniki L0–L2
-
-Rozbicie testów logowania. Wyniki są jednakowe na wszystkich trzech systemach. L0 i L1 pochodzą z wcześniejszego etapu i nie były powtarzane na wersji końcowej:
+Rozbicie testów logowania. Wyniki są jednakowe na wszystkich trzech systemach. L0 pochodzi z wcześniejszego etapu:
 
 | Testy | PASS | FAIL | BLOCKED | Uwagi |
 |---|---|---|---|---|
@@ -52,7 +62,7 @@ Rozbicie testów logowania. Wyniki są jednakowe na wszystkich trzech systemach.
 | Macierz 4 × 4 | 16 z 16 | 0 | 0 | Osobno z tokenami i bez nich |
 | A01–A07 | 59 z 59 | 0 | 0 | A01: 5, A02: 2, A03: 6, A04: 16, A05: 5, A06: 11, A07: 14. Z tokenami i bez nich |
 | Kontrole pozytywne | 12 z 12 | 0 | 0 | Z tokenami i bez nich |
-| M01: wpływ 4 logowań na inną sesję | 1 z 1 | 0 | 0 | Największa przerwa 0,21–0,26 s |
+| M01: wpływ 4 logowań na inną sesję | 1 z 1 | 0 | 0 | Największa przerwa 0,28–0,31 s |
 | Renegocjacja z TOTP | zmierzona | – | – | Tylko Ubuntu 24.04, wyniki w ADR-001 |
 
 Wcześniejsze niepowodzenia, już naprawione:
@@ -76,20 +86,12 @@ make lab-status
 make lab-smoke ID=<id>              # L1
 make lab-auth ID=<id> TOKENS=1      # L2; bez TOKENS wariant bez tokenów
 make lab-reneg ID=<id>              # pomiar renegocjacji
-make lab-i2 ID=<id>                 # I1 i I2: vpnctl z prawdziwym klientem, około 8 min
+make lab-i2 ID=<id>                 # vpnctl z CA na serwerze i prawdziwym klientem, około 8 min
 make lab-token ID=<id>              # ważność tokenu i A10, około 10 min
-make lab-guide IMAGE=images:debian/13  # dosłowna próba instrukcji na nowych kontenerach, około 5 min
+make lab-i3 ID=<id>                 # osobna CA, TOTP z pliku, alarmy, aktualizacja, około 6 min
+make lab-guide IMAGE=images:debian/13 CA=separate  # dosłowna próba instrukcji, CA=separate albo local, około 7 min
 make lab-stop ID=<id>
 make lab-destroy ID=<id>            # tylko własne kontenery, po sprawdzeniu oznaczenia
 ```
 
 Klucze testowe i stan labów leżą poza repozytorium, w `~/.local/state/vpnctl-lab/`. Pomiar M01 (`PART=measure`) uruchamiaj na nieobciążonym hoście.
-
-## Decyzje do podjęcia przed I3
-
-1. Miejsce klucza CA. Na razie leży na serwerze VPN bez hasła (`--local-ca`). Bezpieczniejsza jest osobna maszyna.
-2. Odświeżanie CRL przy osobnej CA. Teraz robi to codziennie zegar na serwerze. CRL jest ważna 30 dni, a po jej wygaśnięciu serwer odrzuci wszystkie nowe połączenia.
-3. Ważność starego profilu po wymianie klucza. Teraz stary przestaje działać od razu.
-4. Sposób rejestracji TOTP u pracowników zdalnych. Teraz kod QR widać tylko na terminalu administratora.
-
-Decyzja o tokenach zapadła: 8 godzin z możliwością zmiany ([ADR-001](ADR-001-auth.md)).
