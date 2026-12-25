@@ -37,7 +37,7 @@ sudo vpnctl user remove anna
 - **Jak zrobić…** [Przykłady](docs/PRZYKLADY.md)
 - **Coś nie działa:** [Rozwiązywanie problemów](docs/PROBLEMY.md)
 - **Instrukcja dla pracownika:** [Jak się połączyć](docs/UZYTKOWNIK.md)
-- **Szczegóły wdrożenia:** kopie, aktualizacje, uprawnienia: [Wdrożenie](docs/WDROZENIE.md)
+- **Kopie, aktualizacje, SSH, alarmy:** [Po instalacji](docs/WDROZENIE.md)
 - **Wszystkie polecenia:** [Spis](docs/POLECENIA.md)
 - **Jak to działa w środku:** [Architektura](docs/ARCHITEKTURA.md)
 - **Próba bez serwera, na jednym komputerze:** [Laboratorium](docs/SRODOWISKO.md#laboratorium-lxd)

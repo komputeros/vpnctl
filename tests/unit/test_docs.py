@@ -23,8 +23,8 @@ def commands(p, path=()):
 
 
 def rows(name, program):
-    """Wiersze tabel „| `program …` | `--opcje` | opis |”: {słowa: zbiór opcji}"""
-    return {m[1]: set(re.findall(r"`(--[a-z-]+)`", m[2])) for m in re.finditer(rf"^\| `{program} ([^`]+)` \|([^|]*)\|", TEXT[name], re.M)}
+    """Wiersze tabel „| `program …` | opis<br>Opcje: `--opcje` |”: {słowa: zbiór opcji}"""
+    return {m[1]: set(re.findall(r"`(--[a-z-]+)`", m[2].partition("<br>Opcje:")[2])) for m in re.finditer(rf"^\| `{program} ([^`]+)` \|([^|]*)\|", TEXT[name], re.M)}
 
 
 def section(name, title):

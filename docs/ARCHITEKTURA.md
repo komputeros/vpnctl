@@ -209,13 +209,15 @@ Osobna CA trzyma swój stan w `state.json` obok klucza: wydane certyfikaty, unie
 
 ## Pliki i konta
 
-Pełna lista ścieżek z właścicielem i prawami jest w [kroku 7 wdrożenia](WDROZENIE.md#7-kontrola-uprawnień), a konta w części [„Maszyny i konta”](WDROZENIE.md#maszyny-i-konta). Tu tylko podział według tego, skąd plik pochodzi:
+Instalator zakłada dwa konta bez hasła i powłoki. Na `vpn-svc` działa OpenVPN, na `vpn-auth` sprawdzanie logowania. Żadne nie czyta bazy ani kluczy, a `vpn-svc` także haseł i sekretów TOTP. Do tego dochodzi grupa `vpnctl-monitor`, która może czytać wynik kontroli stanu. Najważniejsze prawa są [na liście](WDROZENIE.md#uprawnienia-dla-dociekliwych), a wszystkich pilnuje `audit`.
+
+Podział plików według tego, skąd pochodzą:
 
 | Rodzaj | Pliki | Ręczna zmiana |
 |---|---|---|
 | Ustawienia | `/etc/vpnctl/vpnctl.conf` | Dozwolona, potem `vpnctl network apply`. Prościej poleceniami |
 | Generowane z bazy i ustawień | `/etc/openvpn/server/vpnctl.conf`, `/etc/openvpn/ccd/`, `/etc/openvpn/vpnctl-policy/`, `/etc/vpnctl/network.nft`, `/etc/vpnctl/network.sysctl` | Zostanie nadpisana, a `audit` ją zgłosi |
-| Dane nie do odtworzenia | Baza, `/etc/openvpn/private`, `/var/lib/vpn-auth`, katalog CA | Nigdy. Muszą być w [kopii zapasowej](WDROZENIE.md#12-kopia-zapasowa) |
+| Dane nie do odtworzenia | Baza, `/etc/openvpn/private`, `/var/lib/vpn-auth`, katalog CA | Nigdy. Muszą być w [kopii zapasowej](WDROZENIE.md#kopia-zapasowa) |
 | Tymczasowe | `/run/vpnctl/export`, `/run/vpnctl/work`, `/var/lib/vpnctl/pending` | Sprząta je vpnctl |
 | Program | `/opt/vpnctl/releases/WERSJA`, dowiązania `current` i `previous` | Zmienia je tylko `install.py` |
 
@@ -316,7 +318,7 @@ flowchart TB
 - Wycofanie zmienia program, nigdy dane. Starsza baza mogłaby przywrócić odebrany dostęp.
 - Przed zmianą powstaje kopia bazy w `/var/lib/vpnctl/backup`, zostaje pięć ostatnich. Program sam ich nie przywraca.
 
-Polecenia: [aktualizacja i wycofanie](WDROZENIE.md#13-aktualizacja-i-wycofanie).
+Polecenia: [aktualizacja i wycofanie](WDROZENIE.md#aktualizacja).
 
 ## Moduły kodu
 

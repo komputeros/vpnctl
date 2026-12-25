@@ -267,7 +267,7 @@ Powtórz krok „Zatwierdź Annę”, nawet gdy nikogo nie dodajesz.
 ## Zanim wpuścisz więcej osób
 
 - [Wyłącz logowanie hasłem przez SSH](WDROZENIE.md#ssh-tylko-z-kluczem).
-- [Dodaj ludziom kod z telefonu](PRZYKLADY.md#osoba-na-miejscu-hasło-i-kod-totp).
-- Zrób [kopię zapasową](WDROZENIE.md#12-kopia-zapasowa) serwera i maszyny CA. Bez kopii CA i jej hasła nie dodasz już nikogo.
+- [Dodaj ludziom kod z telefonu](PRZYKLADY.md#dodaj-kod-komuś-kto-ma-samo-hasło).
+- Zrób [kopię zapasową](WDROZENIE.md#kopia-zapasowa) serwera i maszyny CA. Bez kopii CA i jej hasła nie dodasz już nikogo.
 
 Na co dzień wystarczy menu: `sudo vpnctl menu`.

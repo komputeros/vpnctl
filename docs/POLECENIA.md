@@ -2,11 +2,9 @@
 
 Pełny spis dla vpnctl 0.6.0. Gotowe przepisy od potrzeby do wyniku są w [przykładach](PRZYKLADY.md).
 
-Test jednostkowy porównuje tabele poleceń, opcji, pozycji menu i ustawień z kodem, więc spis nie może się z nim rozjechać.
-
 ## Zasady wspólne
 
-- **Maszyna i konto:** `vpnctl` i `install.py` uruchamiasz na SERWERZE z konta administratora przez `sudo`. `vpnctl-ca` uruchamiasz na MASZYNIE CA ze zwykłego konta, bez `sudo`.
+- **Maszyna i konto:** `vpnctl` i `install.py` uruchamiasz na serwerze, na swoim koncie, przez `sudo`. `vpnctl-ca` uruchamiasz na maszynie CA, na swoim koncie, bez `sudo`.
 - `LOGIN` to użytkownik, np. `anna`. `URZĄDZENIE` to login i nazwa urządzenia, np. `anna-laptop`. Pokazuje je `vpnctl list`.
 - Login: małe litery bez polskich znaków, cyfry, kropka i podkreślenie, od litery, do 32 znaków. Nazwa urządzenia: małe litery, cyfry, myślnik i podkreślenie, do 24 znaków.
 - Każde polecenie przyjmuje `--json` i `--help`. W tabelach ich nie powtarzam. Wyjątki: `menu`, `ca export` i `server-config` nie zmieniają swojego wyniku przez `--json`.
@@ -24,20 +22,20 @@ Test jednostkowy porównuje tabele poleceń, opcji, pozycji menu i ustawień z k
 
 ### Urządzenia i użytkownicy
 
-| Polecenie | Opcje | Co robi |
-|---|---|---|
-| `vpnctl add LOGIN` | `--device` `--auth` `--ip` `--days` `--description` `--password-stdin` `--totp-file` `--traffic` `--routes` `--dns` `--domain` `--dry-run` `--yes` `--ca-pass-file` | Dodaje urządzenie, a przy pierwszym także użytkownika. [Opcje niżej](#opcje-add) |
-| `vpnctl list` | | Wszystkie urządzenia: metoda, adres, stan, ważność, dostęp przez VPN |
-| `vpnctl show LOGIN` | | Użytkownik, stan hasła i TOTP, urządzenia i ich ustawienia sieci |
-| `vpnctl devices LOGIN` | | Same urządzenia użytkownika |
-| `vpnctl device disable URZĄDZENIE` | `--dry-run` `--yes` | Blokuje urządzenie i kończy jego sesję. Adres zostaje |
-| `vpnctl device enable URZĄDZENIE` | `--dry-run` | Odblokowuje |
-| `vpnctl device remove URZĄDZENIE` | `--dry-run` `--yes` `--ca-pass-file` | Usuwa na stałe, odwołuje certyfikat, wycofuje adres |
-| `vpnctl user disable LOGIN` | `--dry-run` `--yes` | Blokuje konto i wszystkie jego urządzenia |
-| `vpnctl user enable LOGIN` | `--dry-run` | Odblokowuje konto. Urządzenia zablokowane osobno zostają zablokowane |
-| `vpnctl user remove LOGIN` | `--dry-run` `--yes` `--ca-pass-file` | Usuwa użytkownika, wszystkie urządzenia, hasło i TOTP |
-| `vpnctl sessions` | | Kto jest teraz połączony |
-| `vpnctl disconnect URZĄDZENIE` | | Kończy sesję bez blokady. Klient może połączyć się ponownie |
+| Polecenie | Co robi |
+|---|---|
+| `vpnctl add LOGIN` | Dodaje urządzenie, a przy pierwszym także użytkownika. [Opcje niżej](#opcje-add)<br>Opcje: `--device` `--auth` `--ip` `--days` `--description` `--password-stdin` `--totp-file` `--traffic` `--routes` `--dns` `--domain` `--dry-run` `--yes` `--ca-pass-file` |
+| `vpnctl list` | Wszystkie urządzenia: metoda, adres, stan, ważność, dostęp przez VPN |
+| `vpnctl show LOGIN` | Użytkownik, stan hasła i TOTP, urządzenia i ich ustawienia sieci |
+| `vpnctl devices LOGIN` | Same urządzenia użytkownika |
+| `vpnctl device disable URZĄDZENIE` | Blokuje urządzenie i kończy jego sesję. Adres zostaje<br>Opcje: `--dry-run` `--yes` |
+| `vpnctl device enable URZĄDZENIE` | Odblokowuje<br>Opcje: `--dry-run` |
+| `vpnctl device remove URZĄDZENIE` | Usuwa na stałe, odwołuje certyfikat, wycofuje adres<br>Opcje: `--dry-run` `--yes` `--ca-pass-file` |
+| `vpnctl user disable LOGIN` | Blokuje konto i wszystkie jego urządzenia<br>Opcje: `--dry-run` `--yes` |
+| `vpnctl user enable LOGIN` | Odblokowuje konto. Urządzenia zablokowane osobno zostają zablokowane<br>Opcje: `--dry-run` |
+| `vpnctl user remove LOGIN` | Usuwa użytkownika, wszystkie urządzenia, hasło i TOTP<br>Opcje: `--dry-run` `--yes` `--ca-pass-file` |
+| `vpnctl sessions` | Kto jest teraz połączony |
+| `vpnctl disconnect URZĄDZENIE` | Kończy sesję bez blokady. Klient może połączyć się ponownie |
 
 #### Opcje add
 
@@ -70,14 +68,14 @@ Metody logowania:
 
 ### Logowanie, hasła i TOTP
 
-| Polecenie | Opcje | Co robi |
-|---|---|---|
-| `vpnctl auth set URZĄDZENIE {cert,cert-pass,cert-totp,cert-pass-totp}` | `--days` `--password-stdin` `--totp-file` `--dry-run` `--yes` `--ca-pass-file` | Zmienia metodę i wydaje nowy profil |
-| `vpnctl passwd LOGIN` | `--password-stdin` `--dry-run` | Nowe hasło VPN. Kończy sesje, które go używają |
-| `vpnctl mfa status LOGIN` | | Czy TOTP działa albo czeka na potwierdzenie |
-| `vpnctl mfa reset LOGIN` | `--later` `--file` `--dry-run` `--yes` | Stary TOTP przestaje działać od razu, potem rejestracja nowego |
-| `vpnctl mfa enroll LOGIN` | `--file` | Rejestruje TOTP, gdy użytkownik go nie ma |
-| `vpnctl mfa confirm LOGIN` | `--code` | Włącza TOTP przekazany w pliku, po podaniu kodu z telefonu |
+| Polecenie | Co robi |
+|---|---|
+| `vpnctl auth set URZĄDZENIE {cert,cert-pass,cert-totp,cert-pass-totp}` | Zmienia metodę i wydaje nowy profil<br>Opcje: `--days` `--password-stdin` `--totp-file` `--dry-run` `--yes` `--ca-pass-file` |
+| `vpnctl passwd LOGIN` | Nowe hasło VPN. Kończy sesje, które go używają<br>Opcje: `--password-stdin` `--dry-run` |
+| `vpnctl mfa status LOGIN` | Czy TOTP działa albo czeka na potwierdzenie |
+| `vpnctl mfa reset LOGIN` | Stary TOTP przestaje działać od razu, potem rejestracja nowego<br>Opcje: `--later` `--file` `--dry-run` `--yes` |
+| `vpnctl mfa enroll LOGIN` | Rejestruje TOTP, gdy użytkownik go nie ma<br>Opcje: `--file` |
+| `vpnctl mfa confirm LOGIN` | Włącza TOTP przekazany w pliku, po podaniu kodu z telefonu<br>Opcje: `--code` |
 
 - `--later`: tylko unieważnia, bez rejestracji nowego.
 - `--file` z wartością `png`, `svg` albo `txt`: zapisuje TOTP do pliku dla osoby zdalnej.
@@ -87,34 +85,34 @@ Hasło VPN ma co najmniej 12 znaków i najwyżej 256 bajtów.
 
 ### Profile i certyfikaty
 
-| Polecenie | Opcje | Co robi |
-|---|---|---|
-| `vpnctl rekey URZĄDZENIE` | `--days` `--lost` `--dry-run` `--yes` `--ca-pass-file` | Nowy klucz i profil, ten sam adres. `--lost` od razu odbiera dostęp staremu |
-| `vpnctl renew URZĄDZENIE` | `--days` `--dry-run` `--yes` `--ca-pass-file` | Nowy certyfikat dla tego samego klucza, plik `.crt` |
-| `vpnctl expiry` | `--days` | Co wygasa w ciągu podanej liczby dni, domyślnie 30 |
-| `vpnctl export clean` | `--all` | Usuwa wydane profile starsze niż 30 minut, z `--all` wszystkie |
+| Polecenie | Co robi |
+|---|---|
+| `vpnctl rekey URZĄDZENIE` | Nowy klucz i profil, ten sam adres. `--lost` od razu odbiera dostęp staremu<br>Opcje: `--days` `--lost` `--dry-run` `--yes` `--ca-pass-file` |
+| `vpnctl renew URZĄDZENIE` | Nowy certyfikat dla tego samego klucza, plik `.crt`<br>Opcje: `--days` `--dry-run` `--yes` `--ca-pass-file` |
+| `vpnctl expiry` | Co wygasa w ciągu podanej liczby dni, domyślnie 30<br>Opcje: `--days` |
+| `vpnctl export clean` | Usuwa wydane profile starsze niż 30 minut, z `--all` wszystkie<br>Opcje: `--all` |
 
 Profile i pliki TOTP leżą w `/run/vpnctl/export` i same znikają po 30 minutach.
 
 ### CA
 
-| Polecenie | Opcje | Co robi |
-|---|---|---|
-| `vpnctl ca status` | | Gdzie jest CA, jej odcisk, co czeka na podpis, ważność CRL |
-| `vpnctl ca export` | | Osobna CA: żądanie na standardowe wyjście, przekieruj je do pliku |
-| `vpnctl ca import PLIK` | `--fingerprint` | Osobna CA: wczytuje odpowiedź. Opcja podaje oczekiwany odcisk przy pierwszym imporcie zamiast pytania |
-| `vpnctl ca sign` | `--ca-pass-file` | CA na serwerze: podpisuje oczekujące i wydaje nową CRL |
-| `vpnctl ca renew-server` | `--ca-pass-file` | Nowy klucz i certyfikat serwera. Działa po restarcie OpenVPN |
+| Polecenie | Co robi |
+|---|---|
+| `vpnctl ca status` | Gdzie jest CA, jej odcisk, co czeka na podpis, ważność CRL |
+| `vpnctl ca export` | Osobna CA: żądanie na standardowe wyjście, przekieruj je do pliku |
+| `vpnctl ca import PLIK` | Osobna CA: wczytuje odpowiedź. Opcja podaje oczekiwany odcisk przy pierwszym imporcie zamiast pytania<br>Opcje: `--fingerprint` |
+| `vpnctl ca sign` | CA na serwerze: podpisuje oczekujące i wydaje nową CRL<br>Opcje: `--ca-pass-file` |
+| `vpnctl ca renew-server` | Nowy klucz i certyfikat serwera. Działa po restarcie OpenVPN<br>Opcje: `--ca-pass-file` |
 
 ### Sieć
 
-| Polecenie | Opcje | Co robi |
-|---|---|---|
-| `vpnctl network show` | | Ustawienia wspólne, wyjątki urządzeń i problemy |
-| `vpnctl network set` | `--traffic` `--dns` `--domain` `--routes` `--nat` `--dry-run` `--yes` | Zmienia ustawienia wspólne |
-| `vpnctl network device URZĄDZENIE [split,full,default]` | `--routes` `--dns` `--domain` `--dry-run` `--yes` | Ustawienia jednego urządzenia. Bez trybu i opcji tylko je pokazuje |
-| `vpnctl network apply` | | Stosuje ustawienia z pliku jeszcze raz, np. po ręcznej zmianie |
-| `vpnctl network reset` | `--dry-run` `--yes` | Tryb split, bez DNS i NAT, bez ustawień własnych urządzeń. Wspólne sieci zostają |
+| Polecenie | Co robi |
+|---|---|
+| `vpnctl network show` | Ustawienia wspólne, wyjątki urządzeń i problemy |
+| `vpnctl network set` | Zmienia ustawienia wspólne<br>Opcje: `--traffic` `--dns` `--domain` `--routes` `--nat` `--dry-run` `--yes` |
+| `vpnctl network device URZĄDZENIE [split,full,default]` | Ustawienia jednego urządzenia. Bez trybu i opcji tylko je pokazuje<br>Opcje: `--routes` `--dns` `--domain` `--dry-run` `--yes` |
+| `vpnctl network apply` | Stosuje ustawienia z pliku jeszcze raz, np. po ręcznej zmianie |
+| `vpnctl network reset` | Tryb split, bez DNS i NAT, bez ustawień własnych urządzeń. Wspólne sieci zostają<br>Opcje: `--dry-run` `--yes` |
 
 | Opcja | W `network set` | W `network device` |
 |---|---|---|
@@ -128,24 +126,24 @@ Profile i pliki TOTP leżą w `/run/vpnctl/export` i same znikają po 30 minutac
 
 ### Adresy
 
-| Polecenie | Opcje | Co robi |
-|---|---|---|
-| `vpnctl ip list` | | Przydzielone i wycofane adresy |
-| `vpnctl ip free` | | Ile adresów jest wolnych i najbliższe z nich |
-| `vpnctl ip release ADRES` | `--dry-run` `--yes` | Zwalnia adres usuniętego urządzenia do ponownego użycia |
+| Polecenie | Co robi |
+|---|---|
+| `vpnctl ip list` | Przydzielone i wycofane adresy |
+| `vpnctl ip free` | Ile adresów jest wolnych i najbliższe z nich |
+| `vpnctl ip release ADRES` | Zwalnia adres usuniętego urządzenia do ponownego użycia<br>Opcje: `--dry-run` `--yes` |
 
 ### Ustawienia i kontrola
 
-| Polecenie | Opcje | Co robi |
-|---|---|---|
-| `vpnctl settings show` | | Najważniejsze ustawienia |
-| `vpnctl settings token-lifetime CZAS` | `--dry-run` `--yes` | Jak długo po zalogowaniu nie pytać o hasło i kod, np. `12h`. Zakres od `5m` do `168h` |
-| `vpnctl doctor` | | Programy, usługi, certyfikaty, brama |
-| `vpnctl audit` | | Porównuje bazę z plikami, CA, CRL i zaporą |
-| `vpnctl monitor` | | Terminy i usługi, zapisuje `status.json` |
-| `vpnctl recover` | `--operation` | Doprowadza przerwaną operację do bezpiecznego stanu. Numer podaje `audit` |
-| `vpnctl server-config` | | Wypisuje konfigurację OpenVPN, jaka wynika z ustawień |
-| `vpnctl menu` | | Menu |
+| Polecenie | Co robi |
+|---|---|
+| `vpnctl settings show` | Najważniejsze ustawienia |
+| `vpnctl settings token-lifetime CZAS` | Jak długo po zalogowaniu nie pytać o hasło i kod, np. `12h`. Zakres od `5m` do `168h`<br>Opcje: `--dry-run` `--yes` |
+| `vpnctl doctor` | Programy, usługi, certyfikaty, brama |
+| `vpnctl audit` | Porównuje bazę z plikami, CA, CRL i zaporą |
+| `vpnctl monitor` | Terminy i usługi, zapisuje `status.json` |
+| `vpnctl recover` | Doprowadza przerwaną operację do bezpiecznego stanu. Numer podaje `audit`<br>Opcje: `--operation` |
+| `vpnctl server-config` | Wypisuje konfigurację OpenVPN, jaka wynika z ustawień |
+| `vpnctl menu` | Menu |
 
 ## Menu
 
@@ -185,14 +183,14 @@ Tylko z wiersza poleceń: `renew`, `ca export`, `ca import`, `ca renew-server`, 
 
 ## vpnctl-ca
 
-Program z rozpakowanej paczki, na MASZYNIE CA, konto `vpnca`. Odmawia pracy jako root.
+Program z rozpakowanej paczki, na maszynie CA, na Twoim zwykłym koncie, zawsze tym samym. Odmawia pracy jako root.
 
-| Polecenie | Opcje | Co robi |
-|---|---|---|
-| `vpnctl-ca init` | | Tworzy nową CA i pokazuje jej odcisk |
-| `vpnctl-ca sign ŻĄDANIE` | `--out` `--allow-server` `--crl-days` | Pokazuje żądanie, pyta o zgodę i hasło, zapisuje odpowiedź |
-| `vpnctl-ca status` | | Ważność, odcisk, liczba wydanych i unieważnionych |
-| `vpnctl-ca passwd` | | Zmienia hasło klucza |
+| Polecenie | Co robi |
+|---|---|
+| `vpnctl-ca init` | Tworzy nową CA i pokazuje jej odcisk |
+| `vpnctl-ca sign ŻĄDANIE` | Pokazuje żądanie, pyta o zgodę i hasło, zapisuje odpowiedź<br>Opcje: `--out` `--allow-server` `--crl-days` |
+| `vpnctl-ca status` | Ważność, odcisk, liczba wydanych i unieważnionych |
+| `vpnctl-ca passwd` | Zmienia hasło klucza |
 
 - `--dir` przed poleceniem: katalog CA, domyślnie `~/vpnctl-ca`.
 - `--out`: plik odpowiedzi, obowiązkowy.
@@ -201,7 +199,7 @@ Program z rozpakowanej paczki, na MASZYNIE CA, konto `vpnca`. Odmawia pracy jako
 
 ## install.py
 
-Na SERWERZE przez `sudo`. Pierwszy raz z rozpakowanej paczki, później z `/opt/vpnctl/current/install.py`.
+Na serwerze przez `sudo`. Pierwszy raz z rozpakowanej paczki, później z `/opt/vpnctl/current/install.py`.
 
 | Polecenie | Co robi |
 |---|---|
@@ -250,7 +248,7 @@ Opcje pierwszej instalacji. Potem ustawienia zmienia się przez `vpnctl`:
 | `certificates.days` | `365` | Ważność nowych certyfikatów |
 | `certificates.warn_days` | `30` | Domyślny zakres `expiry` |
 | `export.ttl_minutes` | `30` | Po ilu minutach znikają profile |
-| `ca.mode` | z instalacji | `local` albo `separate`. Nie zmieniaj ręcznie, zobacz [krok 14](WDROZENIE.md#14-przejście-z-ca-lokalnej-na-osobną) |
+| `ca.mode` | z instalacji | `local` albo `separate`. Nie zmieniaj ręcznie, zobacz [zmianę miejsca CA](WDROZENIE.md#zmiana-miejsca-ca) |
 
 ## JSON i kody wyjścia
 

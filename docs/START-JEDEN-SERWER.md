@@ -177,7 +177,7 @@ sudo vpnctl ca sign
 ## Zanim wpuścisz więcej osób
 
 - [Wyłącz logowanie hasłem przez SSH](WDROZENIE.md#ssh-tylko-z-kluczem).
-- [Dodaj ludziom kod z telefonu](PRZYKLADY.md#osoba-na-miejscu-hasło-i-kod-totp).
-- Zrób [kopię zapasową](WDROZENIE.md#12-kopia-zapasowa).
+- [Dodaj ludziom kod z telefonu](PRZYKLADY.md#dodaj-kod-komuś-kto-ma-samo-hasło).
+- Zrób [kopię zapasową](WDROZENIE.md#kopia-zapasowa).
 
 Na co dzień wystarczy menu: `sudo vpnctl menu`.

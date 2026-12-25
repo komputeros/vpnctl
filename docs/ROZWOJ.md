@@ -39,8 +39,8 @@ Testy w kontenerach używają prawdziwego serwera i klienta OpenVPN. Najpierw pr
 | `make lab-i3 ID=NUMER` | Osobna CA, TOTP z pliku, alarmy, aktualizacja i wycofanie | 6 min |
 | `make lab-net ID=NUMER` | DNS, NAT, izolacja, trzech różnych klientów naraz, aktualizacje z 0.4.0 i 0.5.0 | 10 min |
 | `make lab-token ID=NUMER` | Ważność logowania | 10 min |
-| `make lab-examples ID=NUMER` | Każde polecenie z [przykładów](PRZYKLADY.md) i jego wynik | 10 min |
-| `make lab-guide IMAGE=images:debian/13 CA=separate` | Dosłowna próba [wdrożenia](WDROZENIE.md) na nowych kontenerach. `CA=separate` albo `local` | 10 min |
+| `make lab-examples ID=NUMER` | Każde polecenie z [przykładów](PRZYKLADY.md) i jego wynik | 13 min |
+| `make lab-guide IMAGE=images:debian/13 CA=separate` | Dosłowna próba [Startu](START.md) i strony [po instalacji](WDROZENIE.md) na nowych kontenerach. `CA=separate` albo `local` | 10 min |
 | `make lab-reneg ID=NUMER` | Pomiar odnowienia kluczy | 5 min |
 
 Pomiar wpływu logowań na inne sesje (`make lab-auth ID=NUMER PART=measure`) uruchamiaj na nieobciążonym komputerze.
@@ -49,7 +49,7 @@ Laboratoria zapisują stan w `~/.local/state/vpnctl-lab/`. `make lab-guide` twor
 
 ## Wydanie
 
-1. Zmień `__version__` w `src/vpnctl/__init__.py` i numer w poleceniach we [wdrożeniu](WDROZENIE.md).
+1. Zmień `__version__` w `src/vpnctl/__init__.py` i numer w obu instrukcjach [Startu](START.md).
 2. Uruchom testy na wszystkich trzech systemach i zapisz wyniki w [stanie prac](STATUS.md).
 3. Zapisz zmiany w Git. `make release` buduje paczkę tylko z zapisanego commitu.
 4. `make release` podpisuje paczkę. Klucz tworzysz raz, przez `make release-key`.

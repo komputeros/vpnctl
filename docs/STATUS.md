@@ -1,6 +1,6 @@
 # Stan prac
 
-Data: 25.12.2026. Gotowe: laboratorium, logowanie, rejestr, polecenia i menu, CA w dwóch wariantach, TOTP dla osób zdalnych, alarmy, podpisane wydania z aktualizacją i wycofaniem (L0–L2, I1–I3, większość I4 i I5) oraz sieci, DNS i tryb ruchu ustawiane wspólnie i osobno dla każdego urządzenia. [Instrukcja wdrożenia](WDROZENIE.md) obejmuje oba warianty CA. Wszystko sprawdzono w kontenerach, nie na docelowym serwerze.
+Data: 25.12.2026. Gotowe: laboratorium, logowanie, rejestr, polecenia i menu, CA w dwóch wariantach, TOTP dla osób zdalnych, alarmy, podpisane wydania z aktualizacją i wycofaniem (L0–L2, I1–I3, większość I4 i I5) oraz sieci, DNS i tryb ruchu ustawiane wspólnie i osobno dla każdego urządzenia. Obie instrukcje [Startu](START.md) i strona [po instalacji](WDROZENIE.md) są sprawdzone dosłownie. Wszystko sprawdzono w kontenerach, nie na docelowym serwerze.
 
 ## Środowisko
 
@@ -17,7 +17,7 @@ Lab e5d914 (Ubuntu 24.04) ma nadal wersję 0.3.0 i jest do prób ręcznych.
 
 ## Wyniki końcowe
 
-Kod: commit `b963d8d`, vpnctl 0.6.0. Późniejsze commity nie zmieniają programu: dodają dokumentację, jej testy i próbę przykładów, a do paczki trafia cały katalog `docs`. Testy jednostkowe i przykłady uruchomiono już z tymi zmianami.
+Kod: commit `b963d8d`, vpnctl 0.6.0. Późniejsze commity nie zmieniają programu, tylko dokumentację i jej próby. Wiersze o dokumentacji pochodzą z ostatniej wersji dokumentów.
 
 | Testy | Ubuntu 24.04 | Ubuntu 26.04 | Debian 13 |
 |---|---|---|---|
@@ -30,8 +30,8 @@ Kod: commit `b963d8d`, vpnctl 0.6.0. Późniejsze commity nie zmieniają program
 | Ważność logowania i A10 (`make lab-token`) | 12 z 12 | 12 z 12 (powtórka) | 12 z 12 |
 | M01: wpływ logowań na inną sesję | PASS | PASS | PASS |
 | Przykłady z dokumentacji (`make lab-examples`) | 50 z 50 | NOT RUN | NOT RUN |
-| Instrukcja, osobna CA | 64 z 64 | NOT RUN | 64 z 64 |
-| Instrukcja, CA na serwerze | 51 z 51 | NOT RUN | 51 z 51 |
+| Start: jeden serwer, potem przejście na osobną CA | 84 z 84 | NOT RUN | 84 z 84 |
+| Start: osobna CA, potem przejście na jeden serwer | 101 z 101 | NOT RUN | 101 z 101 |
 
 Na Ubuntu 26.04 A10 w pierwszym przebiegu nie przeszedł (11 z 12), bo test sprawdzał wynik przed powrotem klienta. Po poprawieniu testu, bez zmiany programu, wynik to 12 z 12.
 
@@ -71,7 +71,7 @@ Trzy połączone naraz prawdziwe klienty: pierwszy split z siecią A, drugi full
 
 Ograniczenie: klient Linux z całkiem wyłączonym IPv6 nie połączy się w trybie full bez wiersza `pull-filter` z instrukcji. Wykrywanie blokady Dockera sprawdzono tylko w testach jednostkowych.
 
-**NOT RUN:** S08, klient na hoście, OpenVPN Connect na Windows, Androidzie i iOS (w tym DNS i blokada IPv6), IPv6 do serwera, serwer poza kontenerem, Docker i WireGuard obok bramy, próba odtworzenia ze starszej kopii, przejście z CA lokalnej na osobną (krok 14 instrukcji jest tylko opisany).
+**NOT RUN:** S08, klient na hoście, OpenVPN Connect na Windows, Androidzie i iOS (w tym DNS i blokada IPv6), IPv6 do serwera, serwer poza kontenerem, Docker i WireGuard obok bramy, próba odtworzenia ze starszej kopii, odtworzenie na innym serwerze.
 
 ## Rozbicie testów logowania (L0–L2)
 

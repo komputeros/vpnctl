@@ -1,158 +1,95 @@
-# Przygotowanie środowiska
+# Środowisko
 
-Co przygotować, zanim zaczniesz [wdrożenie](WDROZENIE.md), i jak zbudować laboratorium do prób. Same polecenia instalacji są we wdrożeniu, tu jest lista wymagań i kontrola, czy wszystko gotowe.
-
-| Chcesz | Potrzebujesz |
-|---|---|
-| Wypróbować vpnctl bez serwera | [Laboratorium LXD](#laboratorium-lxd) na jednym komputerze |
-| Wdrożyć, CA na serwerze | Serwer, komputer administratora, urządzenia klientów |
-| Wdrożyć, osobna CA (zalecane) | To samo i maszyna CA |
-
-Co wybrać, pomaga zdecydować tabela [„Wybierz miejsce CA”](WDROZENIE.md#wybierz-miejsce-ca).
-
-## Decyzje przed instalacją
-
-Zapisz odpowiedzi. Trzy pierwsze trafiają do profili albo adresów i trudno je później zmienić.
-
-| Pytanie | Przykład | Wskazówka |
-|---|---|---|
-| Adres serwera dla klientów | `vpn.twojafirma.pl` | Lepsza nazwa niż adres IP: przy zmianie serwera zmienisz tylko DNS |
-| Port UDP | `1194` | Musi być otwarty na routerze i u dostawcy |
-| Podsieć VPN | `10.203.47.0/24` | Inna niż sieć firmy i typowe sieci domowe |
-| Miejsce CA | osobna maszyna | Późniejsza zmiana to nowe profile dla wszystkich |
-| Sieci firmowe | `10.20.0.0/16` | Można zmienić w każdej chwili |
-| Serwer DNS i domena | `10.20.0.53`, `firma.lan` | DNS musi odpowiadać serwerowi VPN |
-| Kto ma mieć cały ruch przez VPN | osoby w podróży | Ustawiasz osobno dla każdego urządzenia |
+Czego potrzebujesz do prawdziwego VPN i jak wypróbować vpnctl bez serwera, [na jednym komputerze](#laboratorium-lxd).
 
 ## Serwer
 
-- Czysty Debian 13, Ubuntu 24.04 albo 26.04. Na innych systemach instalator ostrzega, że ich nie testowano.
-- systemd i `/dev/net/tun`. Zwykła maszyna wirtualna to ma. W kontenerze TUN trzeba czasem włączyć u dostawcy.
-- Publiczny adres IPv4 albo przekierowany port UDP. Klienci łączą się po IPv4.
-- Dostęp do sieci firmowej, jeśli mają z niej korzystać klienci.
-- Poprawny czas. Od niego zależą kody TOTP i certyfikaty.
-- Dostęp przez SSH i druga droga awaryjna, np. konsola u dostawcy.
+- Debian 13 albo Ubuntu 24.04, czysta instalacja. Może to być zwykła maszyna wirtualna.
+- Publiczny adres IPv4. Serwer za routerem? Przekieruj na niego port UDP 1194.
+- Twoje konto z `sudo` i dostęp przez SSH.
+- Druga droga na serwer, np. konsola u dostawcy. Przyda się, gdy zapora odetnie SSH.
 
-Wielkości serwera dla dużej liczby klientów nie mierzono. Jedno sprawdzenie hasła zajmuje około 32 MiB pamięci, naraz liczą się najwyżej dwa.
+Zdecyduj wcześniej o adresie serwera, np. `vpn.firma.pl`. Trafia do każdego profilu, więc zmiana oznacza nowe profile dla wszystkich. Nazwa jest lepsza niż sam numer IP.
 
-**SERWER, administrator.** Szybka kontrola:
+VPN używa sieci `10.203.47.0/24`. Masz już taką w firmie? Przy instalacji podaj inną w `--subnet`.
+
+🖥️ **Serwer**. Szybka kontrola:
 
 ```bash
-. /etc/os-release; echo "$PRETTY_NAME"
-test -c /dev/net/tun && echo "TUN: jest"
+test -c /dev/net/tun && echo "TUN jest"
 timedatectl show -p NTPSynchronized
-ip -4 route
 ```
 
-`NTPSynchronized=yes` jest potrzebne. Na liście tras nie może być wybranej podsieci VPN.
-
-Dalej: [konta](WDROZENIE.md#1-konta), [pakiety](WDROZENIE.md#2-pakiety-i-czas), [zapora](WDROZENIE.md#6-zapora).
+✅ Widać `TUN jest` i `NTPSynchronized=yes`. Bez dobrego zegara nie działają kody z telefonu.
 
 ## Maszyna CA
 
-Tylko przy osobnej CA. Wystarczy stary laptop albo mała maszyna wirtualna na komputerze, któremu ufasz.
+Tylko gdy wybierasz [CA na osobnym komputerze](START-OSOBNA-CA.md).
 
-- Debian lub Ubuntu z pakietami `openssl`, `python3` i `openssh-client`.
-- Zaszyfrowany dysk, żadnych usług dostępnych z sieci. Włączana tylko do podpisów, co najmniej raz na 3 miesiące.
-- Zwykłe konto `vpnca`, bez sudo.
-- Zegar zgodny z serwerem co do minuty.
-- Miejsce na kopię katalogu `~/vpnctl-ca` na osobnym nośniku.
+- Stary laptop z Debianem albo Ubuntu i zaszyfrowanym dyskiem.
+- Włączasz go tylko do zatwierdzania, co najmniej raz na 3 miesiące.
+- Dobrze ustawiony zegar.
+- Nie na tym samym serwerze ani na tym samym koncie u dostawcy. Wtedy nie byłaby osobna.
 
-Nie umieszczaj jej na tym samym serwerze ani u tego samego dostawcy na tym samym koncie. Taka CA nie jest osobna.
+## Twój komputer
 
-**MASZYNA CA, vpnca.** Szybka kontrola:
+- Linux z programami `git`, `make`, `openssl` 3 i klientem SSH.
+- Pobrany projekt.
+- Klucz wydań powstaje w `~/.config/vpnctl-release`. Zrób jego kopię, bez niego nie zaktualizujesz serwera zwykłą drogą.
 
-```bash
-openssl version
-python3 --version
-date -u
-```
+## Urządzenia pracowników
 
-## Komputer administratora
+- **Linux:** pakiet `openvpn` 2.6 lub nowszy. Sprawdzone.
+- **Windows, Mac, Android, iPhone:** aplikacja OpenVPN Connect. Jeszcze nie sprawdziliśmy.
+- **Kody z telefonu:** aplikacja typu Google Authenticator.
 
-- Kopia repozytorium, `git`, `make`, `openssl` 3 i klient SSH.
-- Klucz SSH z hasłem. Hasła do serwera i roota przez SSH wyłączysz w [kroku 1](WDROZENIE.md#ssh-tylko-z-kluczem).
-- Klucz podpisu wydań w `~/.config/vpnctl-release`, poza repozytorium. Zrób jego kopię: bez niego nie zaktualizujesz serwera zwykłą drogą.
-- Menedżer haseł na hasło CA, klucza wydań i kopii zapasowych.
-
-**KOMPUTER ADMINA, zwykły użytkownik.** Szybka kontrola, w katalogu projektu:
-
-```bash
-git status --short
-make test-unit
-```
-
-Testy nie potrzebują roota ani sieci i niczego nie zmieniają w systemie. Potrzebują programów `openvpn`, `openssl` i `qrencode`.
-
-## Urządzenia klientów
-
-| System | Aplikacja | Stan |
-|---|---|---|
-| Linux | `openvpn` 2.6 lub nowszy z pakietu | Sprawdzony |
-| Windows, macOS, Android, iOS | [OpenVPN Connect](https://openvpn.net/client/) | Nie sprawdzano u nas |
-
-Przy metodach z TOTP użytkownik potrzebuje też aplikacji uwierzytelniającej. Wszystko, co ma zrobić, jest w [jego instrukcji](UZYTKOWNIK.md). Pilotaż zacznij od jednej osoby z każdego systemu.
+Zacznij od jednej osoby z każdego systemu. Kroki dla niej są w [instrukcji pracownika](UZYTKOWNIK.md).
 
 ## Laboratorium LXD
 
-Serwer i klienci w kontenerach na jednym komputerze. Nie wymaga sudo i nie zmienia sieci hosta. Każde laboratorium ma własny numer i własne kontenery `vpnctl-lab-NUMER-*`, a skrypty nie ruszają innych.
+Serwer i dwa komputery w kontenerach, wszystko u Ciebie. Bez `sudo` i bez zmian w Twojej sieci.
 
-Potrzebne: Linux, LXD z działającą siecią i dostępem do internetu, Python 3, `make`. Twoje konto musi należeć do grupy `lxd`. Pamiętaj, że ta grupa daje uprawnienia równe rootowi hosta.
+Potrzebujesz działającego LXD i konta w grupie `lxd`. Ta grupa daje prawa jak root, więc dodawaj do niej tylko siebie.
 
-**KOMPUTER ADMINA, zwykły użytkownik.** Kontrola:
+💻 **Twój komputer**, w katalogu projektu:
+
+**1. Utwórz laboratorium.** Zapamiętaj numer, który wypisze. Niżej wstawiaj go zamiast `NUMER`.
 
 ```bash
-lxc version
-lxc network list
-make lab-status
+make lab-new
 ```
 
-### Pierwsze uruchomienie
+**2. Zainstaluj w nim vpnctl.** Na końcu zobaczysz testowe hasło CA. To polecenie kasuje wcześniejsze dane tego laboratorium.
 
-1. Utwórz laboratorium. Polecenie wypisze jego numer, dalej zapisany jako `NUMER`.
+```bash
+make lab-try ID=NUMER
+```
 
-   ```bash
-   make lab-new
-   ```
+**3. Dodaj osobę w menu.** Wybierz „Dodaj urządzenie”, login `test`, urządzenie `laptop`, metoda „certyfikat + hasło”. `0` wychodzi z menu.
 
-   Inny system: `make lab-new IMAGE=images:debian/13` albo `IMAGE=ubuntu:26.04`.
+```bash
+make lab-menu ID=NUMER
+```
 
-2. Zainstaluj vpnctl. **Kasuje dane testowe tego laboratorium.** Na końcu wypisze hasło testowej CA.
+**4. Połącz się** z drugiego kontenera, loginem `test` i jego hasłem.
 
-   ```bash
-   make lab-try ID=NUMER
-   ```
+```bash
+make lab-connect ID=NUMER CN=test-laptop
+```
 
-3. Otwórz menu i wybierz „Dodaj urządzenie”: login `test`, nazwa `laptop`, metoda „certyfikat + hasło”, dalej Enter, a w „Co ma iść przez VPN” pierwsza pozycja. Potem hasło CA i hasło VPN, co najmniej 12 znaków. `0` wychodzi z menu.
+✅ `Initialization Sequence Completed` oznacza, że VPN działa. Ctrl+C rozłącza.
 
-   ```bash
-   make lab-menu ID=NUMER
-   ```
+**5. Skończ.** `lab-stop` tylko zatrzymuje, `lab-destroy` usuwa na zawsze.
 
-4. Połącz się prawdziwym klientem z drugiego kontenera. Podaj login `test` i to samo hasło. Sukces to `Initialization Sequence Completed`. Ctrl+C rozłącza.
+```bash
+make lab-stop ID=NUMER
+make lab-destroy ID=NUMER
+```
 
-   ```bash
-   make lab-connect ID=NUMER CN=test-laptop
-   ```
+Inny system: `make lab-new IMAGE=images:debian/13`.
 
-5. W trakcie połączenia możesz w drugim terminalu otworzyć menu i sprawdzić „Aktywne sesje” albo „Zablokuj urządzenie”. Pojedyncze polecenie:
+### Laboratorium nie działa?
 
-   ```bash
-   lxc exec vpnctl-lab-NUMER-srv -- vpnctl list
-   ```
-
-6. Zatrzymaj kontenery. Dane zostają do następnego `make lab-try`.
-
-   ```bash
-   make lab-stop ID=NUMER
-   ```
-
-Całkowite usunięcie laboratorium: `make lab-destroy ID=NUMER`. Testy, które się w nim uruchamia, opisuje [rozwój i testy](ROZWOJ.md).
-
-### Gdy laboratorium nie działa
-
-| Objaw | Naprawa |
-|---|---|
-| `permission denied` przy `lxc` | Dodaj konto do grupy `lxd` i zaloguj się ponownie |
-| Kontener nie dostaje adresu | Sprawdź `lxc network list` i zaporę hosta. Częsty konflikt to Docker |
-| Komunikat, że laboratorium jest zajęte | Trwa w nim inny test. Poczekaj albo utwórz kolejne |
+- **`permission denied`:** dodaj konto do grupy `lxd` i zaloguj się ponownie.
+- **Kontener nie ma sieci:** sprawdź `lxc network list` i zaporę. Często przeszkadza Docker.
+- **Laboratorium jest zajęte:** trwa w nim test. Poczekaj albo utwórz drugie.
