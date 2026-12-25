@@ -69,7 +69,7 @@ Rozbicie testów logowania. Wyniki są jednakowe na wszystkich trzech systemach.
 | Macierz 4 × 4 | 16 z 16 | 0 | 0 | Osobno z tokenami i bez nich |
 | A01–A07 | 59 z 59 | 0 | 0 | A01: 5, A02: 2, A03: 6, A04: 16, A05: 5, A06: 11, A07: 14. Z tokenami i bez nich |
 | Kontrole pozytywne | 12 z 12 | 0 | 0 | Z tokenami i bez nich |
-| M01: wpływ 4 logowań na inną sesję | 1 z 1 | 0 | 0 | Największa przerwa 0,28–0,31 s |
+| M01: wpływ 4 logowań na inną sesję | 1 z 1 | 0 | 0 | Największa przerwa 0,25–0,31 s |
 | Renegocjacja z TOTP | zmierzona | – | – | Tylko Ubuntu 24.04, wyniki w ADR-001 |
 
 Wcześniejsze niepowodzenia, już naprawione:
