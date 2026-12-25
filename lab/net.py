@@ -529,6 +529,15 @@ def forward():
     return lab.out("srv", "cat /proc/sys/net/ipv4/ip_forward").strip()
 
 
+def settle():
+    """Czeka, aż klient po ponownym połączeniu ma trasę do firmy przez VPN."""
+    for _ in range(120):
+        if dev("c1", OFFICE).startswith("tun"):
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def session(cn="anna-laptop"):
     prof[cn] = il.profile(cn)
     h = il.hold("c1", cn, prof[cn], {}, seconds=1500)
@@ -644,10 +653,10 @@ def g_foreign_nat():
 
 FIREWALLD = """firewall-cmd --permanent --new-zone=vpnctl
 firewall-cmd --permanent --zone=vpnctl --add-interface=tun-vpnctl
-firewall-cmd --permanent --new-policy=vpnctl
-firewall-cmd --permanent --policy=vpnctl --set-target=ACCEPT
-firewall-cmd --permanent --policy=vpnctl --add-ingress-zone=vpnctl
-firewall-cmd --permanent --policy=vpnctl --add-egress-zone=ANY
+firewall-cmd --permanent --new-policy=vpnctl-sieci
+firewall-cmd --permanent --policy=vpnctl-sieci --set-target=ACCEPT
+firewall-cmd --permanent --policy=vpnctl-sieci --add-ingress-zone=vpnctl
+firewall-cmd --permanent --policy=vpnctl-sieci --add-egress-zone=ANY
 firewall-cmd --reload"""
 
 
@@ -665,10 +674,11 @@ def g_firewalld():
     h = session()
     before = foreign()
     change("anna-laptop", "set", f"--routes={LAN}")
+    settle()
     a = second(), foreign() == before, clean()
     rec("F03", a == (False, True, True) and "firewalld" in doctor()[1], "firewalld z maskaradą w strefie: vpnctl nie dodaje drugiej, cudze reguły bez zmian", a)
     print(f"NOTE  F03    firewalld bez zgody na przekazywanie: klient {'dociera' if fetch('c1', OFFICE) == '10.20.0.1' else 'nie dociera'} do firmy, doctor kod {doctor()[0]}")
-    lab.sh("srv", FIREWALLD, timeout=60)
+    lab.sh("srv", "set -e\n" + FIREWALLD, timeout=60)
     rec("F03", works() and second() is False and doctor()[0] == 0 and clean(), "po dodaniu strefy i polityki firewalld klient dociera do firmy, inna sieć nadal zablokowana")
     lab.sh("srv", "firewall-cmd -q --permanent --zone=external --remove-masquerade; firewall-cmd -q --reload", timeout=60)
     code, line = doctor()
@@ -689,6 +699,7 @@ def g_docker():
     h = session()
     before = foreign()
     change("anna-laptop", "set", f"--routes={LAN}")
+    settle()
     code, line = doctor()
     a = second(), foreign() == before, code
     blocked = fetch("c1", OFFICE) != "10.20.0.1"

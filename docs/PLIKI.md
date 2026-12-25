@@ -59,7 +59,7 @@ Klucz prywatny serwera VPN.
 Z niego powstaje dodatkowy klucz dla każdego urządzenia. Po jego utracie wszyscy potrzebują nowych profili.
 
 **`/etc/openvpn/certificates/`** 💾
-Pliki `ca.crt`, `server.crt` i `crl.pem`: certyfikat CA, certyfikat serwera i lista odwołanych. Nie są tajne. Czyta je OpenVPN.
+Pliki `ca.crt`, `server.crt` i `crl.pem`: certyfikat CA, certyfikat serwera i lista odwołanych. Nie są tajne. Czyta je OpenVPN, a listę odwołanych także usługa logowania.
 
 **`/var/lib/vpnctl/pending/`** 🔴 💾
 Klucze czekające na podpis CA i kody TOTP, których nikt jeszcze nie potwierdził. Zwykle pusty.
@@ -116,7 +116,7 @@ Czytać mogą wszyscy, zmieniać tylko root. Nie ma tu nic tajnego. Nie są w ko
 
 ## Serwer: konta
 
-Zakłada je instalator. Nie mają hasła i nikt nie może się na nie zalogować.
+Zakłada je instalator, więc przybywa wpisów w `/etc/passwd`, `/etc/group`, `/etc/shadow` i `/etc/gshadow`. Nie mają hasła i nikt nie może się na nie zalogować.
 
 - **`vpn-svc`:** na nim działa OpenVPN.
 - **`vpn-auth`:** na nim działa sprawdzanie logowania. Tylko ono, poza rootem, czyta hasła i kody.
@@ -126,7 +126,7 @@ Pracownicy **nie dostają** kont w systemie. Są tylko w bazie vpnctl.
 
 ## Serwer: usługi
 
-Pliki leżą w `/etc/systemd/system/`. Usługi włączają się same po restarcie serwera.
+Pliki leżą w `/etc/systemd/system/`. Usługi włączają się same po restarcie serwera: odpowiadają za to dowiązania w podkatalogach `multi-user.target.wants`, `sockets.target.wants` i `timers.target.wants`.
 
 - **`vpnctl-authd.socket`** i **`vpnctl-authd.service`:** sprawdzanie logowania.
 - **`vpnctl-network.service`:** ładuje reguły i włącza przekazywanie. Działa tylko, gdy NAT prowadzi vpnctl.
@@ -150,7 +150,7 @@ Leżą w `/run`, czyli w pamięci. Znikają po restarcie serwera i nie ma ich w 
 - 🔴 **`/run/vpnctl/export/`:** gotowe profile i kody QR do wydania. Znikają po 30 minutach.
 - 🔴 **`/run/vpnctl/work/`:** pliki robocze w trakcie operacji. Potem pusty.
 - **`/run/vpnctl/lock`:** pilnuje, żeby nie działały dwie operacje naraz.
-- 🔴 **`/run/vpnctl-tmp/`:** OpenVPN zapisuje tu dane logowania na czas ich sprawdzenia. Czyta go tylko `vpn-svc`.
+- 🔴 **`/run/vpnctl-tmp/`:** OpenVPN zapisuje tu dane logowania na czas ich sprawdzenia. Potem zostają tylko małe pliki z wynikiem, bez hasła. Czyta go tylko `vpn-svc`.
 - **`/run/vpnctl-auth/authd.sock`:** przez niego OpenVPN pyta usługę logowania.
 - **`/run/vpnctl-monitor/status.json`:** wynik ostatniej kontroli. Czyta go grupa `vpnctl-monitor`.
 - **`/run/openvpn-server/vpnctl.sock`** i **`vpnctl.status`:** sterowanie OpenVPN i lista połączonych.
