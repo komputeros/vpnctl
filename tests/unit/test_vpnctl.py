@@ -714,7 +714,7 @@ class Network(Base):
         self.sys.firewalld.touch()
         notes = [n for n in self.o.network_plan(**net)[1] if "firewalld" in n]
         self.assertEqual(len(notes), 1)
-        for x in ("do 10.20.0.0/16,", "--zone=vpnctl --add-interface=tun-vpnctl", "--policy=vpnctl-sieci --set-target=ACCEPT", "firewall-cmd --reload"):
+        for x in ("do 10.20.0.0/16,", "--zone=vpnctl --add-interface=tun-vpnctl", "--policy=vpnctl-sieci --set-target=ACCEPT", "firewall-cmd --reload", "--zone=vpnctl --add-service=ssh"):
             self.assertIn(x, notes[0])
         r = self.o.network_set(**net)
         self.assertEqual((r["problems"], r["warnings"]), ([], notes))

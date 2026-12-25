@@ -85,6 +85,13 @@ sudo firewall-cmd --permanent --policy=vpnctl-sieci \
 sudo firewall-cmd --reload
 ```
 
+⚠️ Po tych poleceniach klienci VPN nie połączą się z usługami na samym serwerze, także przez SSH. Logujesz się na serwer przez VPN? **Przed** `--reload` dodaj:
+
+```bash
+sudo firewall-cmd --permanent --zone=vpnctl \
+  --add-service=ssh
+```
+
 Kto dokąd ma dostęp, nadal pilnuje vpnctl. Otwórz też port VPN: `sudo firewall-cmd --permanent --add-port=1194/udp`, a potem jeszcze raz `--reload`.
 
 **Minus maskarady:** w dziennikach firmowych serwerów widać adres serwera VPN, a nie konkretnej osoby.

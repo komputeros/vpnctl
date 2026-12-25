@@ -444,7 +444,8 @@ class System:
             return []  # nieczytelne reguły zgłasza już blockers
         hit = firewalld_blocks(rules, cfg.subnet, tun(cfg), self.exits(nets, full))
         where = ", ".join("internetu" if not n.prefixlen else str(n) for n, _ in hit)
-        return [f"firewalld nie przepuszcza ruchu z VPN do {where}, więc klienci tam nie dotrą. Pozwól na niego: {' ; '.join(firewalld_commands(tun(cfg)))}"] if hit else []
+        return [f"firewalld nie przepuszcza ruchu z VPN do {where}, więc klienci tam nie dotrą. Pozwól na niego: {' ; '.join(firewalld_commands(tun(cfg)))}. "
+                "Łączysz się przez VPN z samym serwerem, np. przez SSH? Przed --reload dodaj: sudo firewall-cmd --permanent --zone=vpnctl --add-service=ssh"] if hit else []
 
     def route(self, *a):
         p = self.run("ip", "-j", "-4", "route", *a, ok=True)
