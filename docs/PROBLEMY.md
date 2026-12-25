@@ -186,6 +186,27 @@ Pole `code` w `/run/vpnctl-monitor/status.json`.
 
 „Kontrola stanu nie działa od ponad godziny” oznacza, że stoi `vpnctl-monitor.timer`. Uruchom go: `sudo systemctl restart vpnctl-monitor.timer`.
 
+## Zgubione hasło do podpisywania paczek
+
+VPN działa dalej, a ludzie niczego nie zauważą. Nie zrobisz tylko nowej paczki. Zgubionego hasła nie da się odzyskać, więc zrób nowy klucz i pokaż go serwerowi.
+
+💻 **Twój komputer**, w katalogu projektu:
+
+```bash
+mv ~/.config/vpnctl-release ~/.config/vpnctl-release-stary
+make release-key
+make release
+scp dist/release.pub jan@vpn.firma.pl:
+```
+
+🖥️ **Serwer**:
+
+```bash
+sudo install -m 644 release.pub /etc/vpnctl/release.pub
+```
+
+Bez tego serwer odrzuci paczki podpisane nowym kluczem. Dalej [aktualizuj jak zwykle](WDROZENIE.md#aktualizacja).
+
 ## Podejrzenie włamania
 
 | Co przejęto | Co zrobić |

@@ -35,7 +35,7 @@ Tylko gdy wybierasz [CA na osobnym komputerze](START-OSOBNA-CA.md).
 
 - Linux z programami `git`, `make`, `openssl` 3 i klientem SSH.
 - Pobrany projekt.
-- Klucz wydań powstaje w `~/.config/vpnctl-release`. Zrób jego kopię, bez niego nie zaktualizujesz serwera zwykłą drogą.
+- Klucz do podpisywania paczek powstaje w `~/.config/vpnctl-release`. Zrób jego kopię. [Zgubiony klucz lub hasło](PROBLEMY.md#zgubione-hasło-do-podpisywania-paczek) da się wymienić.
 
 ## Urządzenia pracowników
 

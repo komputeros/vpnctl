@@ -301,6 +301,8 @@ sudo vpnctl audit
 
 Gdy nowa wersja nie wstanie, program sam wróci do poprzedniej.
 
+Nie pamiętasz hasła, o które pyta `make release`? [Zrób nowy klucz](PROBLEMY.md#zgubione-hasło-do-podpisywania-paczek).
+
 ### Powrót do poprzedniej wersji
 
 🖥️ **Serwer**:

@@ -16,7 +16,7 @@ W poleceniach wstaw swoje dane:
 
 Po drodze wymyślisz trzy nowe hasła. Zapisz je w menedżerze haseł:
 
-1. **Hasło wydań** chroni klucz na Twoim komputerze.
+1. **Hasło do podpisywania paczek.** Chroni na Twoim komputerze klucz, którym podpisujesz paczki z programem. Podajesz je tylko przy `make release`. Nie jest to hasło do VPN ani hasło CA.
 2. **Hasło CA** jest potrzebne przy dodawaniu ludzi. Co najmniej 14 znaków.
 3. **Hasło Anny** do VPN. Co najmniej 12 znaków.
 
@@ -31,7 +31,7 @@ make release-key
 make release
 ```
 
-Pierwsze polecenie wykonujesz tylko raz i pyta ono trzy razy o to samo, nowe hasło wydań. Drugie pyta o nie raz. Pytania są po angielsku: `password` albo `pass phrase`.
+Pierwsze polecenie wykonujesz tylko raz i pyta ono trzy razy o to samo, nowe hasło do podpisywania paczek. Drugie pyta o nie raz. Pytania są po angielsku: `password` albo `pass phrase`.
 
 ✅ Widać `Signature Verified Successfully`.
 

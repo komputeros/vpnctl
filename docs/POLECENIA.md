@@ -214,7 +214,7 @@ Opcje pierwszej instalacji. Potem ustawienia zmienia się przez `vpnctl`:
 |---|---|---|
 | `--remote` | Publiczny adres lub nazwa serwera | Obowiązkowa |
 | `--ca` | `separate` albo `local` | Obowiązkowa |
-| `--release-key` | Plik z kluczem publicznym wydań | Obowiązkowa |
+| `--release-key` | Plik `release.pub`. Nim serwer sprawdza podpis paczek | Obowiązkowa |
 | `--port` | Port UDP | 1194 |
 | `--subnet` | Prywatna podsieć VPN od /16 do /27 | `10.203.47.0/24` |
 | `--route` | Sieć firmowa, można powtórzyć | Brak |
