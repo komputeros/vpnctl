@@ -122,7 +122,7 @@ def main():
     srv = lab.ip("srv")
     prep = "command -v cloud-init >/dev/null && cloud-init status --wait >/dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get -q update >/dev/null && apt-get -qy install "
     parallel(lambda x: lab.sh(x[0], x[1], timeout=300), (
-        ("srv", prep + "openssh-server >/dev/null; mkdir -p /etc/ssh/sshd_config.d; echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/01-lab.conf; systemctl restart ssh"),
+        ("srv", prep + "openssh-server >/dev/null; echo 0 > /proc/sys/net/ipv4/ip_forward; mkdir -p /etc/ssh/sshd_config.d; echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/01-lab.conf; systemctl restart ssh"),
         ("c1", "set -e; " + prep + f"openssh-client sudo iputils-ping adduser zbar-tools >/dev/null; adduser --disabled-password --gecos '' pracownik >/dev/null; adduser pracownik sudo >/dev/null; echo 'pracownik ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/lab; chmod 440 /etc/sudoers.d/lab; echo '{srv} {HOST}' >> /etc/hosts")))
     if a.ca == "separate":
         lab.sh("ca", f"echo '{srv} {HOST}' >> /etc/hosts")
@@ -213,7 +213,7 @@ def main():
             os.write(client.fd, b"\x03")
             time.sleep(7)
         if title.startswith("9.") and "--traffic full" in text:
-            relogin(lab, "klient w trybie full: cały ruch IPv4 idzie przez VPN", "ip route get 9.9.9.9 | grep -q tun && test $(cat /proc/sys/net/ipv4/ip_forward) = 0")
+            relogin(lab, "klient w trybie full: prawdziwy internet przez VPN, z włączonym ufw", "ip route get 9.9.9.9 | grep -q tun && python3 -c 'import socket; socket.create_connection((\"deb.debian.org\", 80), 5)'")
         if title.startswith("10.") and "doctor" in text:  # „Połącz klienta jeszcze raz”
             relogin(lab, "klient łączy się po restarcie serwera, przy włączonej zaporze")
             t = Term(lab, "srv", "vpnadmin", "sudo vpnctl add bolek --device sonda --auth cert")
