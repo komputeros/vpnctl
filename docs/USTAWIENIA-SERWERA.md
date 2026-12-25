@@ -69,6 +69,24 @@ OK     przekazywanie pakietów i NAT: przekazywanie włączone, maskaradę robi 
 
 **A moja zapora?** vpnctl ma własną tablicę i nie zmienia Twoich reguł. Jeśli ufw lub Docker blokuje ruch, `doctor` poda polecenie do wpisania.
 
+**Masz firewalld?** Domyślnie blokuje ruch z VPN do firmy, a `doctor` tego **jeszcze nie wykrywa** i pokazuje `OK`. Pozwól na ten ruch:
+
+```bash
+sudo firewall-cmd --permanent --new-zone=vpnctl
+sudo firewall-cmd --permanent --zone=vpnctl \
+  --add-interface=tun-vpnctl
+sudo firewall-cmd --permanent --new-policy=vpnctl-sieci
+sudo firewall-cmd --permanent --policy=vpnctl-sieci \
+  --set-target=ACCEPT
+sudo firewall-cmd --permanent --policy=vpnctl-sieci \
+  --add-ingress-zone=vpnctl
+sudo firewall-cmd --permanent --policy=vpnctl-sieci \
+  --add-egress-zone=ANY
+sudo firewall-cmd --reload
+```
+
+Kto dokąd ma dostęp, nadal pilnuje vpnctl. Otwórz też port VPN: `sudo firewall-cmd --permanent --add-port=1194/udp`, a potem jeszcze raz `--reload`.
+
 **Minus maskarady:** w dziennikach firmowych serwerów widać adres serwera VPN, a nie konkretnej osoby.
 
 ### Wolę zrobić NAT sam
@@ -83,7 +101,7 @@ Wtedy sam odpowiadasz za:
 - maskaradę albo trasę do `10.203.47.0/24` na routerze firmowym,
 - zaporę. vpnctl **przestaje pilnować**, kto dokąd ma dostęp.
 
-`doctor` nadal powie, czy przekazywanie jest włączone, czy widać maskaradę i czy serwer ma trasy. 
+`doctor` nadal powie, czy przekazywanie jest włączone, czy widać maskaradę i czy serwer ma trasy.
 
 Program widzi reguły nftables, także te dodane przez ufw, firewalld i zwykłe `iptables`. Reguł z `iptables-legacy` nie zobaczy.
 
