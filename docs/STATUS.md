@@ -27,11 +27,13 @@ Kod: commit `b963d8d`, vpnctl 0.6.0. Późniejsze commity nie zmieniają program
 | CA na serwerze, polecenia i menu (`make lab-i2`) | 89 z 89 | 89 z 89 | 89 z 89 |
 | Osobna CA, TOTP z pliku, alarmy, aktualizacja (`make lab-i3`) | 53 z 53 | 53 z 53 | 53 z 53 |
 | Sieć wspólna i osobna dla urządzeń (`make lab-net`) | 54 z 54 | 56 z 56 | 54 z 54 |
-| Ważność logowania i A10 (`make lab-token`) | 12 z 12 | 12 z 12 | 12 z 12 |
+| Ważność logowania i A10 (`make lab-token`) | 12 z 12 | 12 z 12 (powtórka) | 12 z 12 |
 | M01: wpływ logowań na inną sesję | PASS | PASS | PASS |
 | Przykłady z dokumentacji (`make lab-examples`) | 50 z 50 | NOT RUN | NOT RUN |
 | Instrukcja, osobna CA | 64 z 64 | NOT RUN | 64 z 64 |
 | Instrukcja, CA na serwerze | 51 z 51 | NOT RUN | 51 z 51 |
+
+Na Ubuntu 26.04 A10 w pierwszym przebiegu nie przeszedł (11 z 12), bo test sprawdzał wynik przed powrotem klienta. Po poprawieniu testu, bez zmiany programu, wynik to 12 z 12.
 
 | Scenariusz planu | Wynik | Co sprawdzono |
 |---|---|---|
