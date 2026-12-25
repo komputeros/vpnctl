@@ -152,14 +152,14 @@ make release
 **KOMPUTER ADMINA, zwykły użytkownik** (w katalogu projektu)
 
 ```bash
-scp dist/release.pub dist/vpnctl-0.5.0.tar.gz dist/vpnctl-0.5.0.tar.gz.sig vpnadmin@vpn.twojafirma.pl:
+scp dist/release.pub dist/vpnctl-0.6.0.tar.gz dist/vpnctl-0.6.0.tar.gz.sig vpnadmin@vpn.twojafirma.pl:
 ```
 
 **SERWER, administrator**
 
 ```bash
 sha256sum release.pub
-openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in vpnctl-0.5.0.tar.gz -sigfile vpnctl-0.5.0.tar.gz.sig
+openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in vpnctl-0.6.0.tar.gz -sigfile vpnctl-0.6.0.tar.gz.sig
 ```
 
 Suma `release.pub` musi być identyczna z tą, którą wypisał `make release`. Drugie polecenie ma wypisać `Signature Verified Successfully`. Dopiero wtedy rozpakuj paczkę do katalogu roota, żeby nikt poza rootem nie zmienił plików instalatora.
@@ -167,7 +167,7 @@ Suma `release.pub` musi być identyczna z tą, którą wypisał `make release`. 
 **SERWER, administrator**
 
 ```bash
-sudo tar -C /root --no-same-owner -xzf vpnctl-0.5.0.tar.gz
+sudo tar -C /root --no-same-owner -xzf vpnctl-0.6.0.tar.gz
 ```
 
 Maszyna CA pobiera te same pliki z serwera. Tu też porównaj sumę i wynik sprawdzenia podpisu, zanim rozpakujesz.
@@ -175,15 +175,15 @@ Maszyna CA pobiera te same pliki z serwera. Tu też porównaj sumę i wynik spra
 **MASZYNA CA, vpnca** (wariant osobny)
 
 ```bash
-scp vpnadmin@vpn.twojafirma.pl:release.pub vpnadmin@vpn.twojafirma.pl:vpnctl-0.5.0.tar.gz vpnadmin@vpn.twojafirma.pl:vpnctl-0.5.0.tar.gz.sig .
+scp vpnadmin@vpn.twojafirma.pl:release.pub vpnadmin@vpn.twojafirma.pl:vpnctl-0.6.0.tar.gz vpnadmin@vpn.twojafirma.pl:vpnctl-0.6.0.tar.gz.sig .
 sha256sum release.pub
-openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in vpnctl-0.5.0.tar.gz -sigfile vpnctl-0.5.0.tar.gz.sig
+openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in vpnctl-0.6.0.tar.gz -sigfile vpnctl-0.6.0.tar.gz.sig
 ```
 
 **MASZYNA CA, vpnca** (wariant osobny)
 
 ```bash
-tar -xzf vpnctl-0.5.0.tar.gz
+tar -xzf vpnctl-0.6.0.tar.gz
 ```
 
 Maszyna CA łączy się tylko wychodząco. Jeśli ma być całkiem bez sieci, przenoś wszystkie pliki na nośniku USB, polecenia pozostają takie same.
@@ -203,13 +203,13 @@ Najpierw kontrola, która niczego nie zmienia. Ma wypisać `OK     Można instal
 **SERWER, administrator** (wariant osobny)
 
 ```bash
-sudo python3 -I /root/vpnctl-0.5.0/install.py check --remote vpn.twojafirma.pl --ca separate --release-key release.pub
+sudo python3 -I /root/vpnctl-0.6.0/install.py check --remote vpn.twojafirma.pl --ca separate --release-key release.pub
 ```
 
 **SERWER, administrator** (wariant osobny)
 
 ```bash
-sudo python3 -I /root/vpnctl-0.5.0/install.py install --remote vpn.twojafirma.pl --ca separate --release-key release.pub
+sudo python3 -I /root/vpnctl-0.6.0/install.py install --remote vpn.twojafirma.pl --ca separate --release-key release.pub
 ```
 
 W wariancie lokalnym instalator zapyta o nowe hasło CA, co najmniej 14 znaków. Zapisz je w menedżerze haseł, nie na serwerze. Bez niego nie dodasz urządzenia.
@@ -217,13 +217,13 @@ W wariancie lokalnym instalator zapyta o nowe hasło CA, co najmniej 14 znaków.
 **SERWER, administrator** (wariant lokalny)
 
 ```bash
-sudo python3 -I /root/vpnctl-0.5.0/install.py check --remote vpn.twojafirma.pl --ca local --release-key release.pub
+sudo python3 -I /root/vpnctl-0.6.0/install.py check --remote vpn.twojafirma.pl --ca local --release-key release.pub
 ```
 
 **SERWER, administrator** (wariant lokalny)
 
 ```bash
-sudo python3 -I /root/vpnctl-0.5.0/install.py install --remote vpn.twojafirma.pl --ca local --release-key release.pub
+sudo python3 -I /root/vpnctl-0.6.0/install.py install --remote vpn.twojafirma.pl --ca local --release-key release.pub
 ```
 
 Instalator tworzy konta usług, program, konfigurację i klucze serwera, a usługi włącza przy starcie systemu. W wariancie lokalnym wszystkie wiersze na końcu mają zaczynać się od `OK`. W osobnym serwer czeka jeszcze na certyfikat z kroku 5.
@@ -237,7 +237,7 @@ Utwórz CA. Hasło ma co najmniej 14 znaków. Bez niego i bez kopii katalogu `~/
 **MASZYNA CA, vpnca** (wariant osobny)
 
 ```bash
-vpnctl-0.5.0/vpnctl-ca init
+vpnctl-0.6.0/vpnctl-ca init
 ```
 
 Przygotuj żądanie. Nie zawiera sekretów.
@@ -254,7 +254,7 @@ Podpisz je. Program pokaże listę, sprawdź ją przed potwierdzeniem. `--allow-
 
 ```bash
 scp vpnadmin@vpn.twojafirma.pl:zadanie.json .
-vpnctl-0.5.0/vpnctl-ca sign zadanie.json --out odpowiedz.json --allow-server
+vpnctl-0.6.0/vpnctl-ca sign zadanie.json --out odpowiedz.json --allow-server
 scp odpowiedz.json vpnadmin@vpn.twojafirma.pl:
 rm zadanie.json odpowiedz.json
 ```
@@ -412,7 +412,7 @@ sudo vpnctl ca export > zadanie.json
 
 ```bash
 scp vpnadmin@vpn.twojafirma.pl:zadanie.json .
-vpnctl-0.5.0/vpnctl-ca sign zadanie.json --out odpowiedz.json
+vpnctl-0.6.0/vpnctl-ca sign zadanie.json --out odpowiedz.json
 scp odpowiedz.json vpnadmin@vpn.twojafirma.pl:
 rm zadanie.json odpowiedz.json
 ```
