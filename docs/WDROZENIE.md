@@ -91,6 +91,8 @@ ssh-keygen -t ed25519
 ssh-copy-id vpnadmin@vpn.twojafirma.pl
 ```
 
+Jeśli `ssh-copy-id` kończy się błędem `Permission denied (publickey)`, dostawca wyłączył już hasła. Dopisz wtedy zawartość `~/.ssh/id_ed25519.pub` do `/home/vpnadmin/.ssh/authorized_keys` przez konto, na które masz dostęp. Katalog `.ssh` i plik mają należeć do `vpnadmin`, z prawami 700 i 600.
+
 Sprawdź logowanie kluczem z każdej z tych maszyn. Ma wypisać `klucz działa`. Jeśli nie wypisze, nie idź dalej.
 
 **KOMPUTER ADMINA, zwykły użytkownik**

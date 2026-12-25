@@ -122,7 +122,7 @@ def main():
     srv = lab.ip("srv")
     prep = "command -v cloud-init >/dev/null && cloud-init status --wait >/dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get -q update >/dev/null && apt-get -qy install "
     parallel(lambda x: lab.sh(x[0], x[1], timeout=300), (
-        ("srv", prep + "openssh-server >/dev/null; mkdir -p /etc/ssh/sshd_config.d; echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/60-lab.conf; systemctl restart ssh"),
+        ("srv", prep + "openssh-server >/dev/null; mkdir -p /etc/ssh/sshd_config.d; echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/01-lab.conf; systemctl restart ssh"),
         ("c1", "set -e; " + prep + f"openssh-client sudo iputils-ping adduser zbar-tools >/dev/null; adduser --disabled-password --gecos '' pracownik >/dev/null; adduser pracownik sudo >/dev/null; echo 'pracownik ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/lab; chmod 440 /etc/sudoers.d/lab; echo '{srv} {HOST}' >> /etc/hosts")))
     if a.ca == "separate":
         lab.sh("ca", f"echo '{srv} {HOST}' >> /etc/hosts")
@@ -190,7 +190,7 @@ def main():
         if "echo klucz działa" in text or "echo SSH działa" in text:
             ok = ok and out.rstrip().endswith("działa")
         if "sshd -T" in text:
-            ok = ok and len(re.findall(r"^\w+ no$", out, re.M)) == 3
+            ok = ok and len(re.findall(r"^(?:passwordauthentication|kbdinteractiveauthentication|permitrootlogin) no$", out, re.M)) == 3
             p = lab.sh("c1", f"su - pracownik -c 'ssh -o BatchMode=yes -o PubkeyAuthentication=no vpnadmin@{HOST} true'", check=False)
             ok, out = ok and b"Permission denied (publickey)" in p.stderr, out + p.stderr.decode()
         if "ufw delete allow 22/tcp" in text:
