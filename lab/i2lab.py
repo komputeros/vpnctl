@@ -145,7 +145,8 @@ class I2Lab:
     def hold(self, role, cn, prof, creds, *, answers=(), seconds=90, **req):
         return Held(self, role, cn, prof, creds, answers, seconds, req)
 
-    def run(self, groups, workers=6):
+    def run(self, groups, workers=3):
+        """Grupy równolegle, ale nie więcej niż 3: polecenia vpnctl czekają na siebie do 30 s i nie zachowują kolejności, więc przy 6 któreś czasem się nie doczeka."""
         def one(g):
             try:
                 g()
