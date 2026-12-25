@@ -36,7 +36,8 @@ Chcesz zobaczyć wszystko na własne oczy?
 # 1 oznacza: przekazywanie włączone
 cat /proc/sys/net/ipv4/ip_forward
 
-# reguły vpnctl, na końcu jest masquerade
+# reguły vpnctl, na końcu jest masquerade,
+# chyba że robi ją już Twoja zapora
 sudo nft list table inet vpnctl
 
 # cała konfiguracja OpenVPN
@@ -50,6 +51,19 @@ sudo vpnctl server-config
 **Kiedy się włączają?** Gdy ktoś ma dostać sieć firmową, DNS spoza serwera albo cały ruch przez VPN. Program najpierw mówi, co zmieni, i pyta o zgodę.
 
 **Czy trzeba coś dodać na routerze w firmie?** Trasy powrotnej nie. Maskarada działa także wtedy, gdy przez VPN idą tylko wybrane sieci. Serwer za routerem potrzebuje za to przekierowania portu UDP 1194.
+
+**A jeśli maskarada już jest?** Program sprawdza to przed dodaniem swojej. Gdy Twoja reguła na pewno obejmuje całą sieć VPN i wszystkie potrzebne kierunki, vpnctl nie doda drugiej. `doctor` pokaże wtedy, skąd jest ta reguła:
+
+```
+OK     przekazywanie pakietów i NAT: przekazywanie włączone, maskaradę robi tablica nat, łańcuch POSTROUTING, vpnctl nie dodaje drugiej
+```
+
+- Reguła Dockera obejmuje tylko kontenery, więc się nie liczy.
+- Gdy nie ma pewności, program dodaje własną. Podwójna maskarada nie szkodzi, a jej brak odciąłby ludzi od firmy.
+- Dodasz lub zmienisz swoją regułę później? Uruchom `sudo vpnctl network apply`, żeby program sprawdził to od nowa.
+- Twoja reguła zniknie? `doctor` pokaże `BŁĄD`, a `sudo vpnctl network apply` doda własną. Dlatego upewnij się, że Twoja wraca po restarcie serwera.
+
+**A jeśli przekazywanie już było włączone?** Zostaje włączone, także po wyłączeniu NAT w vpnctl. Tak samo, gdy na serwerze działa Docker.
 
 **Czy przetrwa restart?** Tak. Najpierw wczytują się reguły, potem włącza się przekazywanie, a na końcu startuje OpenVPN.
 
@@ -69,7 +83,9 @@ Wtedy sam odpowiadasz za:
 - maskaradę albo trasę do `10.203.47.0/24` na routerze firmowym,
 - zaporę. vpnctl **przestaje pilnować**, kto dokąd ma dostęp.
 
-`doctor` nadal powie, czy przekazywanie jest włączone, czy widać maskaradę i czy serwer ma trasy. Widzi tylko reguły nftables, także te dodane zwykłym `iptables`. Reguł z `iptables-legacy` nie zobaczy.
+`doctor` nadal powie, czy przekazywanie jest włączone, czy widać maskaradę i czy serwer ma trasy. 
+
+Program widzi reguły nftables, także te dodane przez ufw, firewalld i zwykłe `iptables`. Reguł z `iptables-legacy` nie zobaczy.
 
 ## Ustawienia OpenVPN
 

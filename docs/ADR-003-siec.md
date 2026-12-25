@@ -51,3 +51,13 @@ Aktualizacja z 0.5.0 zmienia jedno: tam zgoda na internet była wspólna, więc 
 ## Dane i wycofanie
 
 Format bazy się nie zmienił. Własne ustawienia urządzeń są w istniejącej tabeli `meta`, a ustawienia domyślne nie trafiają do pliku konfiguracji, żeby rozumiała go wersja 0.4.0. Wycofanie do 0.4.0 odmawia, dopóki działają nowe ustawienia: stara wersja odrzuciłaby logowania z rozszerzonym CCD. Wycofanie do 0.5.0 odmawia, dopóki jakieś urządzenie ma własne sieci, DNS albo domenę.
+
+## Istniejąca maskarada (0.6.1)
+
+Decyzja właściciela projektu: gdy na serwerze jest już maskarada dla klientów VPN, vpnctl nie dodaje drugiej.
+
+- Program czyta `nft -j list ruleset` i przechodzi łańcuchy `nat postrouting` razem ze skokami. Uznaje cudzą regułę tylko wtedy, gdy na pewno obejmuje całą podsieć VPN i każdą używaną sieć przez interfejs z tablicy tras. Warunek, którego nie rozumie, oznacza brak pewności i własną maskaradę.
+- Kontrola dostępu zostaje w tablicy `inet vpnctl` w obu przypadkach.
+- Decyzja zapada przy każdym zapisie reguł i trafia do tabeli `meta`. Gdy tras chwilowo nie ma, obowiązuje poprzednia. Zniknięcie cudzej reguły zgłaszają `doctor` i `monitor`, a `network apply` dodaje własną. Program nie robi tego sam.
+- Cudzych reguł nie zmienia. Reguł `iptables-legacy` nie widzi, więc obok nich doda własną, co jest nieszkodliwe.
+- Przekazywania nie wyłącza, gdy było włączone wcześniej, gdy włącza je plik sysctl albo gdy działa Docker, Podman, libvirt, LXD lub Kubernetes.

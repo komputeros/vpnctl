@@ -138,8 +138,8 @@ Pliki leżą w `/etc/systemd/system/`. Usługi włączają się same po restarci
 
 Tylko gdy NAT prowadzi vpnctl:
 
-- **Tablica nftables `inet vpnctl`:** maskarada i pilnowanie, kto dokąd ma dostęp. Innych tablic program nie rusza.
-- **`net.ipv4.ip_forward = 1`:** przekazywanie pakietów. Po wyłączeniu NAT wraca do stanu sprzed włączenia.
+- **Tablica nftables `inet vpnctl`:** maskarada i pilnowanie, kto dokąd ma dostęp. Maskarady nie dodaje, [gdy robi ją już Twoja zapora](USTAWIENIA-SERWERA.md#przekazywanie-pakietów-i-maskarada). Innych tablic program nie rusza.
+- **`net.ipv4.ip_forward = 1`:** przekazywanie pakietów. Po wyłączeniu NAT wraca do stanu sprzed włączenia, chyba że potrzebuje go Docker lub coś podobnego.
 
 Oprócz tego działający OpenVPN tworzy kartę sieciową **`tun-vpnctl`** i słucha na porcie UDP 1194.
 

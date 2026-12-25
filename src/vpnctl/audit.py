@@ -57,7 +57,7 @@ def check(cfg, paths, reg, ca, system=None):
     compare(paths.policy / "settings.json", {"schema": 1, "token_lifetime_seconds": cfg.token_seconds}, "settings", "token-lifetime")
 
     settings = network.own(reg)
-    if cfg.nat == "on" and system and (p := system.rules_problem(network.ruleset(cfg, devs, settings))):
+    if cfg.nat == "on" and system and (p := system.rules_problem(network.ruleset(cfg, devs, settings, network.own_masquerade(reg)))):
         add("firewall", "network.nft", p)
     for i in sorted(set(settings) - {d["id"] for d in devs}):
         add("network_unknown", str(i), "Ustawienia sieci bez urządzenia w rejestrze.")

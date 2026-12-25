@@ -632,15 +632,65 @@ class Network(Base):
         self.sys.forward.write_text("1\n")
         self.assertEqual(self.o.gateway_warnings(), [])
         self.assertIn("nie widać maskarady", self.o.gateway_check()["gateway"][1][1])
+        self.sys.foreign = self.nat_rule("10.203.47.0/24")
+        self.assertIn("robi tablica nat, łańcuch POSTROUTING", self.o.gateway_check()["gateway"][1][1])
 
-        def rule(src, action):
-            m = {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": {"prefix": {"addr": src, "len": 24}}}}
-            return {"nftables": [{"rule": {"family": "ip", "table": "nat", "chain": "POSTROUTING", "expr": [m, action]}}]}
-        for src, action, found in (("172.17.0.0", {"masquerade": None}, False), ("10.203.47.0", {"masquerade": None}, True),
-                                   ("10.203.47.0", {"xt": {"type": "target", "name": "MASQUERADE"}}, True), ("10.203.47.0", {"accept": None}, False)):
-            self.assertIs(network.has_masquerade(rule(src, action), self.cfg.subnet), found, (src, action))
-        self.sys.foreign = rule("10.203.47.0", {"masquerade": None})
-        self.assertIn("widać maskaradę", self.o.gateway_check()["gateway"][1][1])
+    @staticmethod
+    def nat_rule(src, dev="eth1"):
+        a, n = src.split("/")
+        return {"nftables": [{"chain": {"family": "ip", "table": "nat", "name": "POSTROUTING", "type": "nat", "hook": "postrouting", "policy": "accept"}},
+                             {"rule": {"family": "ip", "table": "nat", "chain": "POSTROUTING", "expr": [
+                                 {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": {"prefix": {"addr": a, "len": int(n)}}}},
+                                 {"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": dev}}, {"counter": {"packets": 0, "bytes": 0}},
+                                 {"xt": {"type": "target", "name": "MASQUERADE"}}]}}]}
+
+    def test_no_second_masquerade(self):
+        """Cudza maskarada dla VPN: nie dodajemy drugiej. Cudza dla innych adresów albo innego interfejsu się nie liczy."""
+        self.sys.routes["10.20.0.1"] = self.sys.LAN
+        net = {"routes": self.net("10.20.0.0/16")}
+        for rule in (self.nat_rule("172.17.0.0/16"), self.nat_rule("10.203.47.0/24", "eth0"), self.nat_rule("10.203.47.0/25")):
+            self.sys.foreign = rule
+            self.o.network_set(**net)
+            self.assertIn("masquerade", self.sys.table)
+            self.o.network_set(reset=True, routes=())
+            self.o.network_set(routes=())
+        self.sys.foreign = self.nat_rule("10.0.0.0/8")
+        _, notes = self.o.network_plan(**net)
+        self.assertTrue(any("nie doda drugiej" in n for n in notes))
+        _, notes = self.o.network_plan(fresh=net)
+        self.assertTrue(any("nie doda drugiej" in n for n in notes))
+        r = self.o.network_set(**net)
+        self.assertEqual(r["problems"], [])
+        self.assertNotIn("masquerade", self.sys.table)
+        self.assertIn("ip saddr vmap", self.sys.table)  # dostępu nadal pilnuje vpnctl
+        self.assertIn("nie dodaje drugiej", self.o.gateway_check()["gateway"][1][0])
+        self.assertEqual(self.findings(), [])
+        # nowy cel innym łączem: cudza reguła go nie obejmuje
+        self.o.network_set(device="ewa-tel", own={"traffic": "full"})
+        self.assertIn("masquerade", self.sys.table)
+        self.o.network_set(device="ewa-tel", own={"traffic": None})
+        self.assertNotIn("masquerade", self.sys.table)
+        # cudza reguła znika
+        self.sys.foreign = {}
+        self.assertIn("zniknęła", self.o.gateway_problems()[0])
+        self.assertEqual(self.o.network_apply()["problems"], [])
+        self.assertIn("masquerade", self.sys.table)
+        # i wraca
+        self.sys.foreign = self.nat_rule("10.203.47.0/24")
+        self.assertIn("własną usunie", self.o.gateway_check()["gateway"][1][1])
+        self.o.network_apply()
+        self.assertNotIn("masquerade", self.sys.table)
+        # chwilowy brak tras nie zmienia decyzji
+        del self.sys.routes["10.20.0.1"]
+        self.assertEqual((self.o.network_apply()["problems"], "masquerade" in self.sys.table), ([], False))
+        self.o.network_set(reset=True)
+        self.assertIsNone(self.reg.one("SELECT 1 FROM meta WHERE key='masquerade'"))
+
+    def test_forwarding_stays_for_docker(self):
+        self.o.network_set(traffic="full")
+        self.sys.foreign = {"nftables": [{"chain": {"family": "ip", "table": "nat", "name": "DOCKER"}}]}
+        self.o.network_set(reset=True)
+        self.assertEqual(self.sys.forwarding(), "1")
 
     def test_routes_of_server(self):
         """Własne sieci urządzeń też się liczą. Zablokowane urządzenie już nie."""

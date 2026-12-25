@@ -725,7 +725,7 @@ class Operations:
         return out | {"problems": self.gateway_problems(), "warnings": self.gateway_warnings()}
 
     def _ruleset(self):
-        return network.ruleset(self.cfg, self.reg.devices(), network.own(self.reg))
+        return network.ruleset(self.cfg, self.reg.devices(), network.own(self.reg), network.own_masquerade(self.reg))
 
     def _save_own(self, device_id, values):
         """None usuwa własne ustawienie, więc wraca domyślne."""
@@ -735,15 +735,28 @@ class Operations:
                 self.reg.db.execute("INSERT INTO meta VALUES(?,?)", (f"{k}:{device_id}", network.text(v)))
 
     def gateway_problems(self):
-        return self.system.problems(self._ruleset(), network.tun(self.cfg)) if self.cfg.nat == "on" else []
+        if self.cfg.nat != "on":
+            return []
+        lost = [] if network.own_masquerade(self.reg) or self._foreign_masquerade() != [] else [
+            "Maskarada z Twojej zapory, z której korzystał VPN, zniknęła albo nie obejmuje wszystkich sieci. vpnctl doda własną: sudo vpnctl network apply"]
+        return lost + self.system.problems(self._ruleset(), network.tun(self.cfg))
+
+    def _foreign_masquerade(self, cfg=None, devices=None, own=None):
+        cfg = cfg or self.cfg
+        _, nets, full = network.targets(cfg, self.reg.devices() if devices is None else devices, network.own(self.reg) if own is None else own)
+        return self.system.foreign_masquerade(cfg, nets, full)
 
     def gateway_check(self):
         """Sieć oczami serwera, niezależnie od tego, kto prowadzi NAT. Tylko czyta. Zwraca opis bramy, opis tras i ostrzeżenia dla obu."""
-        needed, nets = network.targets(self.cfg, self.reg.devices(), network.own(self.reg))
+        needed, nets, full = network.targets(self.cfg, self.reg.devices(), network.own(self.reg))
         if self.cfg.nat == "on":
-            gate = [], ["przekazywanie włączone, maskarada załadowana, wróci po restarcie serwera"]
+            found, mine = self.system.foreign_masquerade(self.cfg, nets, full), network.own_masquerade(self.reg)
+            gate = [], ["przekazywanie włączone, " + ("maskarada załadowana, wróci po restarcie serwera" if mine else
+                        f"maskaradę robi {' i '.join(found or ['Twoja zapora'])}, vpnctl nie dodaje drugiej")]
+            if mine and found:
+                gate[1].append(f"taką samą maskaradę robi też {' i '.join(found)}, własną usunie sudo vpnctl network apply")
         else:
-            gate = self.system.outside(self.cfg) if needed else ([], ["wyłączone i niepotrzebne, nikt nie ma dostępu do sieci za serwerem"])
+            gate = self.system.outside(self.cfg, nets, full) if needed else ([], ["wyłączone i niepotrzebne, nikt nie ma dostępu do sieci za serwerem"])
         return {"gateway": gate, "routes": self.system.reachable(nets) if nets else ([], [])}
 
     def gateway_warnings(self):
@@ -790,6 +803,9 @@ class Operations:
         if (cfg.nat == "on") != (old.nat == "on"):
             note.append("Serwer zacznie przekazywać pakiety klientów i robić NAT. Reguły są w osobnej tablicy nftables vpnctl, inne zostają bez zmian." if cfg.nat == "on" else
                         "Serwer przestanie przekazywać ruch klientów VPN, robić NAT i pilnować, dokąd które urządzenie ma dostęp.")
+        soon = [{"id": None, "ip": "nowy", "status": "active", "user_status": "active"}] if fresh is not None else []
+        if cfg.nat == "on" and old.nat != "on" and (found := self._foreign_masquerade(cfg, devs + soon, mine | {None: one or {}})):
+            note.append(f"Maskarada dla klientów VPN już działa ({' i '.join(found)}), więc vpnctl nie doda drugiej. Sprawdź, czy ta reguła wraca po restarcie serwera.")
         if cfg.nat != "on" and needed and not reset:
             note.append("NAT w vpnctl jest wyłączony: przekazywanie pakietów, NAT i blokady, także dla pojedynczych urządzeń, musisz ustawić samodzielnie.")
         if cfg.nat == "on":
@@ -848,12 +864,16 @@ class Operations:
         if self.cfg.nat == "on":
             if not self.reg.one("SELECT 1 FROM meta WHERE key='ip_forward_before'"):
                 self.reg.db.execute("INSERT INTO meta VALUES('ip_forward_before',?)", (self.system.forwarding(),))
+            if (found := self._foreign_masquerade()) is not None:  # gdy nie da się ustalić, zostaje poprzednia decyzja
+                self.reg.db.execute("DELETE FROM meta WHERE key='masquerade'")
+                if found:
+                    self.reg.db.execute("INSERT INTO meta VALUES('masquerade','foreign')")
             self.step("forward-noted")
             self.system.enable(self._ruleset())
         elif r := self.reg.one("SELECT value FROM meta WHERE key='ip_forward_before'"):
             self.system.disable(r["value"] == "0")
             self.step("gateway-off")
-            self.reg.db.execute("DELETE FROM meta WHERE key='ip_forward_before'")
+            self.reg.db.execute("DELETE FROM meta WHERE key IN ('ip_forward_before','masquerade')")
 
     def _converge(self, partial):
         """Reguły przed dostępem: bramę włączamy przed zmianą plików klientów, a wyłączamy po niej."""

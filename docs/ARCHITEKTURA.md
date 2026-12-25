@@ -203,7 +203,7 @@ erDiagram
 | `ca_requests` | CSR i cel żądania | `waiting`, `done`, `cancelled` |
 | `operations` | Każda zmiana: rodzaj, etap, błąd | `running`, `done`, `failed`, `recovered` |
 | `audit` | Kto, kiedy, co i z jakim wynikiem | – |
-| `meta` | Numer ostatniej CRL, `ip_forward` sprzed włączenia bramy, własne ustawienia sieci urządzeń (`traffic:ID`, `routes:ID`, `dns:ID`, `domain:ID`) | – |
+| `meta` | Numer ostatniej CRL, `ip_forward` sprzed włączenia bramy, czy maskaradę robi cudza zapora, własne ustawienia sieci urządzeń (`traffic:ID`, `routes:ID`, `dns:ID`, `domain:ID`) | – |
 
 Unikalne indeksy pilnują, że login, CN i adres należą naraz do jednego urządzenia, a urządzenie ma najwyżej jeden aktywny certyfikat. Rekordy usunięte zostają jako historia. Format ma numer w `user_version`, obecnie 2.
 
