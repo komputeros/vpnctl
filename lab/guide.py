@@ -213,7 +213,7 @@ def main():
             os.write(client.fd, b"\x03")
             time.sleep(7)
         if title.startswith("9.") and "--traffic full" in text:
-            relogin(lab, "klient w trybie full: prawdziwy internet przez VPN, z włączonym ufw", "ip route get 9.9.9.9 | grep -q tun && python3 -c 'import socket; socket.create_connection((\"deb.debian.org\", 80), 5)'")
+            relogin(lab, "klient w trybie full: prawdziwy internet przez VPN, z włączonym ufw", "ip route get 9.9.9.9 | grep -q tun && timeout 8 bash -c ': < /dev/tcp/deb.debian.org/80'")
         if title.startswith("10.") and "doctor" in text:  # „Połącz klienta jeszcze raz”
             relogin(lab, "klient łączy się po restarcie serwera, przy włączonej zaporze")
             t = Term(lab, "srv", "vpnadmin", "sudo vpnctl add bolek --device sonda --auth cert")
