@@ -651,13 +651,19 @@ def g_foreign_nat():
     lab.sh("srv", "nft flush ruleset; echo 0 > /proc/sys/net/ipv4/ip_forward")
 
 
-FIREWALLD = """firewall-cmd --permanent --new-zone=vpnctl
-firewall-cmd --permanent --zone=vpnctl --add-interface=tun-vpnctl
-firewall-cmd --permanent --new-policy=vpnctl-sieci
-firewall-cmd --permanent --policy=vpnctl-sieci --set-target=ACCEPT
-firewall-cmd --permanent --policy=vpnctl-sieci --add-ingress-zone=vpnctl
-firewall-cmd --permanent --policy=vpnctl-sieci --add-egress-zone=ANY
-firewall-cmd --reload"""
+def restart_srv():
+    """Prawdziwy restart kontenera serwera. Firma w osobnej przestrzeni sieciowej wraca przez WORLD_UP."""
+    run(["lxc", "restart", f"local:{lab.name('srv')}"], timeout=120)
+    lab.wait_net("srv", 90)
+    for _ in range(60):
+        if lab.sh("srv", "test -S /run/openvpn-server/vpnctl.sock && systemctl is-active -q vpnctl-network", check=False).returncode == 0:
+            break
+        time.sleep(0.5)
+
+
+def ssh_open():
+    """Czy klient łączy się przez VPN z usługą na samym serwerze (port 22)."""
+    return fetch("c1", "10.203.47.1", 22).startswith("SSH")
 
 
 def package_in(name):
@@ -665,25 +671,63 @@ def package_in(name):
 
 
 def g_firewalld():
-    fresh_start(VERSION)()
-    il.v("add", "anna", "--device=laptop", "--auth=cert")
+    go = fresh_start(PREV_VERSION, f"--route {LAN}")
     if not package_in("firewalld"):
         print("NOTE  F03    firewalld się nie instaluje, NOT RUN")
         return
+    lab.sh("srv", "command -v sshd >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get -qy install openssh-server >/dev/null 2>&1; systemctl start ssh", timeout=300)
     lab.sh("srv", "firewall-cmd -q --permanent --add-port=1194/udp; firewall-cmd -q --permanent --zone=external --change-interface=off0; firewall-cmd -q --reload", timeout=60)
+    blocked = lambda x: "UWAGA" in x and "firewalld nie przepuszcza" in x
+    # 0.6.0 pod blokadą firewalld: nowe ostrzeżenie nie może cofnąć aktualizacji
+    go()
+    inst(f"upgrade /root/{rel['new'][0]}")
+    code, line = doctor()
+    now = lab.out("srv", "vpnctl --version").split()[-1]
+    inst("rollback")
+    back_to = lab.out("srv", "vpnctl --version").split()[-1]
+    rec("F12", (now, code, blocked(line), back_to) == (VERSION, 0, True, PREV_VERSION), f"blokada firewalld nie cofa aktualizacji {PREV_VERSION} → {VERSION} ani wycofania", (now, code, back_to))
+
+    go = fresh_start(VERSION)
+    lab.sh("srv", "firewall-cmd -q --reload", timeout=60)  # fresh_start czyści też tablicę firewalld
+    code, o = inst(f"check --remote {il.srv} --ca local --ca-pass-file /root/ca.pass --release-key /root/release.pub --route {LAN}", None, f"/root/vpnctl-{VERSION}")
+    rec("F12", code == 0 and blocked(o), "install.py check: UWAGA o firewalld przed instalacją", (code, o.strip()[-200:]))
+    go()
+    il.v("add", "anna", "--device=laptop", "--auth=cert")
     h = session()
     before = foreign()
+    notes = lab.sh("srv", f"vpnctl network set --routes {LAN} --dry-run").stdout.decode()
     change("anna-laptop", "set", f"--routes={LAN}")
     settle()
     a = second(), foreign() == before, clean()
-    rec("F03", a == (False, True, True) and "firewalld" in doctor()[1], "firewalld z maskaradą w strefie: vpnctl nie dodaje drugiej, cudze reguły bez zmian", a)
-    print(f"NOTE  F03    firewalld bez zgody na przekazywanie: klient {'dociera' if fetch('c1', OFFICE) == '10.20.0.1' else 'nie dociera'} do firmy, doctor kod {doctor()[0]}")
-    lab.sh("srv", "set -e\n" + FIREWALLD, timeout=60)
-    rec("F03", works() and second() is False and doctor()[0] == 0 and clean(), "po dodaniu strefy i polityki firewalld klient dociera do firmy, inna sieć nadal zablokowana")
+    code, line = doctor()
+    rec("F03", a == (False, True, True), "firewalld z maskaradą w strefie: vpnctl nie dodaje drugiej, cudze reguły bez zmian", a)
+    b = "firewalld nie przepuszcza" in notes, code, blocked(line), fetch("c1", OFFICE) != "10.20.0.1", monitored()
+    rec("F12", b == (True, 0, True, True, ["network"]), "przed zgodą: klient nie dociera do firmy, notatka, doctor UWAGA (kod 0), monitor network", b)
+    print("NOTE  F12    SSH na serwer przez VPN przed zgodą:", ssh_open())
+    cmds = re.findall(r"sudo (firewall-cmd [^;|]+?)(?= ;| \||$)", line)
+    lab.sh("srv", "set -e\n" + "\n".join(cmds), timeout=60)
+    code, line = doctor()
+    c = len(cmds), works(), second(), code, line.startswith("OK"), monitored(), clean()
+    rec("F12", c == (7, True, False, 0, True, [], True), "po poleceniach z doctor: klient dociera do firmy, inna sieć nadal zablokowana, OK", c)
+    print("NOTE  F12    SSH na serwer przez VPN po zgodzie:", ssh_open())
+    lab.sh("srv", "firewall-cmd -q --permanent --zone=vpnctl --add-service=ssh; firewall-cmd -q --reload", timeout=60)
+    rec("F12", ssh_open() and works(), "SSH na serwer przez VPN działa po --zone=vpnctl --add-service=ssh")
+
+    h.stop()
+    restart_srv()
+    lab.sh("srv", WORLD_UP)
+    h = session()
+    settle()
+    code, line = doctor()
+    d = works(), code, line.startswith("OK"), second()
+    rec("F12", d == (True, 0, True, False), "po restarcie serwera zgoda działa, doctor OK", d)
     lab.sh("srv", "firewall-cmd -q --permanent --zone=external --remove-masquerade; firewall-cmd -q --reload", timeout=60)
     code, line = doctor()
     il.v("network", "apply")
     rec("F03", code == 4 and "zniknęła" in line and second() is True and works(), "maskarada w strefie wyłączona: BŁĄD, apply dodaje własną, klient dociera")
+    lab.sh("srv", "systemctl stop firewalld")
+    code, line = doctor()
+    rec("F12", code == 0 and line.startswith("OK") and works(), "firewalld zatrzymany: bez ostrzeżenia, klient dociera")
     h.stop()
     lab.sh("srv", "systemctl disable --now firewalld; DEBIAN_FRONTEND=noninteractive apt-get -qy purge firewalld >/dev/null 2>&1; rm -rf /etc/firewalld", timeout=200)
 

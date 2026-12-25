@@ -741,17 +741,15 @@ class Operations:
             "Maskarada z Twojej zapory, z której korzystał VPN, zniknęła albo nie obejmuje wszystkich sieci. vpnctl doda własną: sudo vpnctl network apply"]
         return lost + self.system.problems(self._ruleset(), network.tun(self.cfg))
 
-    def _foreign_masquerade(self, cfg=None, devices=None, own=None):
-        cfg = cfg or self.cfg
-        _, nets, full = network.targets(cfg, self.reg.devices() if devices is None else devices, network.own(self.reg) if own is None else own)
-        return self.system.foreign_masquerade(cfg, nets, full)
+    def _foreign_masquerade(self):
+        return self.system.foreign_masquerade(self.cfg, *network.targets(self.cfg, self.reg.devices(), network.own(self.reg))[1:])
 
     def gateway_check(self):
         """Sieć oczami serwera, niezależnie od tego, kto prowadzi NAT. Tylko czyta. Zwraca opis bramy, opis tras i ostrzeżenia dla obu."""
         needed, nets, full = network.targets(self.cfg, self.reg.devices(), network.own(self.reg))
         if self.cfg.nat == "on":
             found, mine = self.system.foreign_masquerade(self.cfg, nets, full), network.own_masquerade(self.reg)
-            gate = [], ["przekazywanie włączone, " + ("maskarada załadowana, wróci po restarcie serwera" if mine else
+            gate = self.system.firewalld_warning(self.cfg, nets, full), ["przekazywanie włączone, " + ("maskarada załadowana, wróci po restarcie serwera" if mine else
                         f"maskaradę robi {' i '.join(found or ['Twoja zapora'])}, vpnctl nie dodaje drugiej")]
             if mine and found:
                 gate[1].append(f"taką samą maskaradę robi też {' i '.join(found)}, własną usunie sudo vpnctl network apply")
@@ -804,12 +802,14 @@ class Operations:
             note.append("Serwer zacznie przekazywać pakiety klientów i robić NAT. Reguły są w osobnej tablicy nftables vpnctl, inne zostają bez zmian." if cfg.nat == "on" else
                         "Serwer przestanie przekazywać ruch klientów VPN, robić NAT i pilnować, dokąd które urządzenie ma dostęp.")
         soon = [{"id": None, "ip": "nowy", "status": "active", "user_status": "active"}] if fresh is not None else []
-        if cfg.nat == "on" and old.nat != "on" and (found := self._foreign_masquerade(cfg, devs + soon, mine | {None: one or {}})):
+        there = network.targets(cfg, devs + soon, mine | {None: one or {}})[1:]
+        if cfg.nat == "on" and old.nat != "on" and (found := self.system.foreign_masquerade(cfg, *there)):
             note.append(f"Maskarada dla klientów VPN już działa ({' i '.join(found)}), więc vpnctl nie doda drugiej. Sprawdź, czy ta reguła wraca po restarcie serwera.")
         if cfg.nat != "on" and needed and not reset:
             note.append("NAT w vpnctl jest wyłączony: przekazywanie pakietów, NAT i blokady, także dla pojedynczych urządzeń, musisz ustawić samodzielnie.")
         if cfg.nat == "on":
             note += [f"{d} Potrzebne polecenie: {' ; '.join(c)}" for d, c in self.system.blockers(network.tun(cfg))]
+            note += self.system.firewalld_warning(cfg, *there)
         shown = network.effective(cfg, one) if one is not None else cfg
         if any(c.traffic == "full" and not c.dns for c in ([shown] if one is not None else every)):
             note.append("Bez własnego DNS klient w trybie full użyje swojego dotychczasowego, więc zapytania mogą omijać VPN.")

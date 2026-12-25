@@ -686,6 +686,54 @@ class Network(Base):
         self.o.network_set(reset=True)
         self.assertIsNone(self.reg.one("SELECT 1 FROM meta WHERE key='masquerade'"))
 
+    @staticmethod
+    def firewalld(*policies, xt=False):
+        """Łańcuch forward taki, jaki tworzy firewalld: silnik nftables albo iptables (xt). policies: reguły stref i polityk."""
+        at = ("ip", "filter") if xt else ("inet", "firewalld")
+        base, pol = ("FORWARD", "FORWARD_POLICIES") if xt else ("filter_FORWARD", "filter_FORWARD_POLICIES")
+        no = {"xt": {"type": "target", "name": "REJECT"}} if xt else {"reject": {"type": "icmpx", "expr": "admin-prohibited"}}
+        state = {"xt": {"type": "match", "name": "conntrack"}} if xt else {"match": {"op": "==", "left": {"ct": {"key": "state"}}, "right": {"set": ["established", "related"]}}}
+        rule = lambda chain, *e: {"rule": {"family": at[0], "table": at[1], "chain": chain, "expr": list(e)}}
+        chain = lambda name, **x: {"chain": {"family": at[0], "table": at[1], "name": name, **x}}
+        return {"nftables": [chain(base, type="filter", hook="forward", policy="accept"), chain(pol), chain("zgoda"),
+                             rule(base, state, {"accept": None}), rule(base, {"jump": {"target": pol}}), rule(base, no),
+                             *(rule(pol, *e) for e in policies), rule("zgoda", {"accept": None})]}
+
+    def test_firewalld_warning(self):
+        """firewalld odrzuca ruch mimo polityki accept: ostrzeżenie bez błędu, a po zgodzie cisza."""
+        self.sys.routes["10.20.0.1"] = self.sys.LAN
+        meta = lambda k, v: {"match": {"op": "==", "left": {"meta": {"key": k}}, "right": v}}
+        to = lambda a, n: {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "daddr"}}, "right": {"prefix": {"addr": a, "len": n}}}}
+        port, go, no = {"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": 443}}, {"jump": {"target": "zgoda"}}, {"reject": None}
+        vpn, out, accept = meta("iifname", "tun-vpnctl"), meta("oifname", "eth1"), {"accept": None}
+        net = {"routes": self.net("10.20.0.0/16")}
+        self.sys.foreign = self.firewalld()
+        # bez programu firewalld nikt nie pyta o reguły
+        self.assertFalse(any("firewalld" in n for n in self.o.network_plan(**net)[1]))
+        self.sys.firewalld.parent.mkdir(parents=True)
+        self.sys.firewalld.touch()
+        notes = [n for n in self.o.network_plan(**net)[1] if "firewalld" in n]
+        self.assertEqual(len(notes), 1)
+        for x in ("do 10.20.0.0/16,", "--zone=vpnctl --add-interface=tun-vpnctl", "--policy=vpnctl-sieci --set-target=ACCEPT", "firewall-cmd --reload"):
+            self.assertIn(x, notes[0])
+        r = self.o.network_set(**net)
+        self.assertEqual((r["problems"], r["warnings"]), ([], notes))
+        data = monitor.collect(self.cfg, self.p, self.reg, self.ca, active=lambda u: True, failed=lambda u: False, errors=dict, gateway=self.o.gateway_problems, network=self.o.gateway_warnings)
+        self.assertEqual([(p["level"], p["code"]) for p in data["problems"]], [("warning", "network")])
+        for xt in (False, True):
+            for blocked, *rules in ((True,), (True, [vpn, no], [out, go]), (True, [vpn, port, accept]), (True, [meta("iifname", "eth0"), accept]), (True, [to("10.30.0.0", 16), accept]),
+                                    (False, [vpn, out, go]), (False, [vpn, go], [no]), (False, [out, accept]), (False, [meta("iifname", "tun*"), accept]), (False, [vpn, to("10.20.5.0", 24), accept]),
+                                    (False, [vpn, port, no], [vpn, go])):
+                self.sys.foreign = self.firewalld(*rules, xt=xt)
+                self.assertEqual(bool(self.o.gateway_warnings()), blocked, (xt, rules))
+        self.o.network_set(device="ewa-tel", own={"traffic": "full"})
+        self.sys.foreign = self.firewalld([vpn, out, go])
+        self.assertIn("do internetu,", self.o.gateway_warnings()[0])
+        self.sys.foreign = {"nftables": []}  # zainstalowany, ale zatrzymany
+        self.assertEqual(self.o.gateway_warnings(), [])
+        self.sys.foreign = self.firewalld()
+        self.assertFalse(any("firewalld" in w for w in self.o.network_set(nat="off")["warnings"]))
+
     def test_forwarding_stays_for_docker(self):
         self.o.network_set(traffic="full")
         self.sys.foreign = {"nftables": [{"chain": {"family": "ip", "table": "nat", "name": "DOCKER"}}]}

@@ -104,6 +104,8 @@ def problems(a, paths):
         else:
             for text, cmds in network.System(paths).blockers(network.tun(cfg)):
                 warn(f"{text} Potrzebne polecenie: {' ; '.join(cmds)}")
+            for text in network.System(paths).firewalld_warning(cfg, *network.targets(cfg, [], {})[1:]):
+                warn(text)
     if x := network.home_conflicts(cfg.routes):
         warn(f"Sieć {', '.join(x)} jest częsta w domach. Klient z taką samą siecią w domu może nie dotrzeć do firmowej.")
     if not a.remote:

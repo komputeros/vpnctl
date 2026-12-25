@@ -270,12 +270,70 @@ def foreign_masquerade(ruleset_json, subnet, t, targets):
     return [f"tablica {b[1]}, łańcuch {b[2]}" for b in found]
 
 
+ADDRESS = ("oifname", "oif", "iifname", "iif")
+
+
+def firewalld_blocks(ruleset_json, subnet, t, targets):
+    """Cele (sieć, interfejs), do których firewalld nie przepuści nowych połączeń z VPN. Rozumie oba jego silniki, nftables i iptables.
+
+    Zgoda dotycząca tylko części adresów to świadoma decyzja administratora, więc jej nie zgłaszamy. Zgoda na wybrane porty lub stany nie wystarcza.
+    """
+    items = ruleset_json.get("nftables", [])
+    chains = {(c["family"], c["table"], c["name"]) for c in (i["chain"] for i in items if "chain" in i)}
+    if ("inet", "firewalld", "filter_FORWARD") in chains:
+        base = "inet", "firewalld", "filter_FORWARD"
+    elif ("ip", "filter", "FORWARD_POLICIES") in chains:
+        base = "ip", "filter", "FORWARD"
+    else:
+        return []
+    rules = {}
+    for r in (i["rule"] for i in items if "rule" in i):
+        rules.setdefault((r["family"], r["table"], r["chain"]), []).append(r.get("expr", []))
+
+    def walk(chain, net, dev, depth=0):
+        """True: przepuszcza, False: odrzuca, None: łańcuch niczego nie rozstrzyga."""
+        for expr in rules.get(chain, []) if depth < 16 else []:
+            other = part = False  # warunek nieznany albo spełniony tylko dla części adresów
+            for x in expr:
+                xt = x.get("xt") if isinstance(x.get("xt"), dict) else {}
+                if "match" in x or xt.get("type") == "match" and xt.get("name") != "comment" or "limit" in x:
+                    r = _matches(x["match"], subnet, t, net, dev) if "match" in x else None
+                    if r is False:
+                        break
+                    left = x["match"].get("left") if "match" in x else None
+                    where = isinstance(left, dict) and ((left.get("payload") or {}).get("field") in ("saddr", "daddr") or (left.get("meta") or {}).get("key") in ADDRESS)
+                    part, other = part or r is None and where, other or r is None and not where
+                    continue
+                if "jump" in x or "goto" in x:
+                    r = walk((*chain[:2], (x.get("jump") or x.get("goto"))["target"]), net, dev, depth + 1)
+                elif "return" in x:
+                    if not (part or other):
+                        return None
+                    break
+                else:
+                    r = True if "accept" in x else False if {"drop", "reject"} & x.keys() or xt.get("name") == "REJECT" else None
+                if r is True and not other or r is False and not (part or other):
+                    return r
+                if "goto" in x and not (part or other):
+                    return None
+        return None
+
+    return [x for x in targets if walk(base, *x) is False]
+
+
+def firewalld_commands(t):
+    p = "sudo firewall-cmd --permanent"
+    return [f"{p} --new-zone=vpnctl", f"{p} --zone=vpnctl --add-interface={t}", f"{p} --new-policy=vpnctl-sieci", f"{p} --policy=vpnctl-sieci --set-target=ACCEPT",
+            f"{p} --policy=vpnctl-sieci --add-ingress-zone=vpnctl", f"{p} --policy=vpnctl-sieci --add-egress-zone=ANY", "sudo firewall-cmd --reload"]
+
+
 class System:
     """Zmiany w systemie. Testy bez roota podstawiają własną wersję."""
 
     def __init__(self, paths):
         self.nft, self.sysctl, self.live = paths.network_nft, paths.network_sysctl, paths.network_live
         self.forward = paths.root / "proc/sys/net/ipv4/ip_forward"
+        self.firewalld = paths.root / "usr/sbin/firewalld"
 
     @staticmethod
     def run(*a, data=None, ok=False):
@@ -361,17 +419,32 @@ class System:
 
     def foreign_masquerade(self, cfg, nets, full):
         """Opis cudzej maskarady obejmującej wszystko, dokąd idą klienci. [] gdy jej nie ma, None gdy teraz nie da się tego ustalić."""
-        targets = [(n, r["dev"]) for n in nets if (r := self.route_to(n)).get("dev")]
-        if full and (r := self.route("show", "default")).get("dev"):
-            targets.append((ipaddress.IPv4Network("0.0.0.0/0"), r["dev"]))
-        targets = [x for x in targets if x[1] != "lo"]
-        if not targets:
+        if not (targets := self.exits(nets, full)):
             return None
         try:
             rules = json.loads(self.run("nft", "-j", "list", "ruleset").stdout)
         except (VpnctlError, ValueError):
             return None
         return foreign_masquerade(rules, cfg.subnet, tun(cfg), targets)
+
+    def exits(self, nets, full):
+        """Którędy ruch klientów wychodzi z serwera: [(sieć, interfejs)]. Bez sieci, do których nie ma trasy."""
+        out = [(n, r["dev"]) for n in nets if (r := self.route_to(n)).get("dev")]
+        if full and (r := self.route("show", "default")).get("dev"):
+            out.append((ipaddress.IPv4Network("0.0.0.0/0"), r["dev"]))
+        return [x for x in out if x[1] != "lo"]
+
+    def firewalld_warning(self, cfg, nets, full):
+        """[ostrzeżenie], gdy firewalld działa i zatrzyma ruch klientów. Tylko czyta, bez firewalld nie uruchamia żadnego programu."""
+        if not self.firewalld.exists():
+            return []
+        try:
+            rules = json.loads(self.run("nft", "-j", "list", "ruleset", ok=True).stdout)
+        except (VpnctlError, ValueError):
+            return []  # nieczytelne reguły zgłasza już blockers
+        hit = firewalld_blocks(rules, cfg.subnet, tun(cfg), self.exits(nets, full))
+        where = ", ".join("internetu" if not n.prefixlen else str(n) for n, _ in hit)
+        return [f"firewalld nie przepuszcza ruchu z VPN do {where}, więc klienci tam nie dotrą. Pozwól na niego: {' ; '.join(firewalld_commands(tun(cfg)))}"] if hit else []
 
     def route(self, *a):
         p = self.run("ip", "-j", "-4", "route", *a, ok=True)

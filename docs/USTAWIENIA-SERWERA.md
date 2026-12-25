@@ -67,9 +67,9 @@ OK     przekazywanie pakietów i NAT: przekazywanie włączone, maskaradę robi 
 
 **Czy przetrwa restart?** Tak. Najpierw wczytują się reguły, potem włącza się przekazywanie, a na końcu startuje OpenVPN.
 
-**A moja zapora?** vpnctl ma własną tablicę i nie zmienia Twoich reguł. Jeśli ufw lub Docker blokuje ruch, `doctor` poda polecenie do wpisania.
+**A moja zapora?** vpnctl ma własną tablicę i nie zmienia Twoich reguł. Jeśli ufw, Docker lub firewalld blokuje ruch, `doctor` poda polecenie do wpisania.
 
-**Masz firewalld?** Domyślnie blokuje ruch z VPN do firmy, a `doctor` tego **jeszcze nie wykrywa** i pokazuje `OK`. Pozwól na ten ruch:
+**Masz firewalld?** Domyślnie blokuje ruch z VPN do firmy. `doctor` pokaże wtedy `UWAGA` z tymi poleceniami, a po ich wykonaniu `OK`:
 
 ```bash
 sudo firewall-cmd --permanent --new-zone=vpnctl
