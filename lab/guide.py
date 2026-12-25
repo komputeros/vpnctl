@@ -27,7 +27,7 @@ ap.add_argument("--ca", choices=("separate", "local"), required=True, help="wari
 a = ap.parse_args()
 DOC = (REPO / "docs/WDROZENIE.md").read_text()
 STEP = re.compile(r"\*\*(SERWER|MASZYNA CA|KOMPUTER ADMINA|KLIENT), (root|administrator|zwykły użytkownik|vpnca)\*\*([^\n]*)\n\n```bash\n(.*?)```", re.S)
-SUDO_PW, VPN_PW, COPY_PW, CA_PW = (secrets.token_urlsafe(12) for _ in range(4))
+SUDO_PW, VPN_PW, COPY_PW, CA_PW, KEY_PW = (secrets.token_urlsafe(12) for _ in range(5))
 VERSION = re.search(r'__version__ = "(.+)"', (REPO / "src/vpnctl/__init__.py").read_text())[1]
 NEXT = f"{VERSION.rsplit('.', 1)[0]}.{int(VERSION.rsplit('.', 1)[1]) + 1}"
 OTHER = {"separate": "wariant lokalny", "local": "wariant osobny"}[a.ca]
@@ -59,6 +59,7 @@ class Term:
     def answer(self, q):
         rules = ((r"\[sudo\].*: ?$|'s password: ?$", lambda: SUDO_PW), (r"New password: ?$|Retype new password: ?$", lambda: SUDO_PW),
                  (r"(Full Name|Room Number|Work Phone|Home Phone|Other) \[\]: ?$", lambda: ""), (r"correct\? \[Y/n\] ?$", lambda: "Y"),
+                 (r"save the key .*: ?$", lambda: ""), (r"passphrase.*: ?$", lambda: KEY_PW),
                  (r"\(yes/no.*\)\? ?$", lambda: "yes"), (r"asło CA.*: ?$", lambda: CA_PW), (r"\[t/N\] ?$", self.agree), (r"Kod, który użytkownik.*: ?$", self.scan), (r"hasło VPN.*: ?$|Powtórz hasło: ?$", lambda: VPN_PW),
                  (r"Kod z aplikacji.*: ?$", self.enroll), (r"(encryption|decryption) password: ?$", lambda: COPY_PW),
                  (r"Enter Auth Username: ?$", lambda: "anna"), (r"Enter Auth Password: ?$", lambda: VPN_PW), (r"CHALLENGE: Kod TOTP.*$", code))
@@ -121,7 +122,7 @@ def main():
     srv = lab.ip("srv")
     prep = "command -v cloud-init >/dev/null && cloud-init status --wait >/dev/null; export DEBIAN_FRONTEND=noninteractive; apt-get -q update >/dev/null && apt-get -qy install "
     parallel(lambda x: lab.sh(x[0], x[1], timeout=300), (
-        ("srv", prep + "openssh-server >/dev/null; mkdir -p /etc/ssh/sshd_config.d; echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/00-lab.conf; systemctl restart ssh"),
+        ("srv", prep + "openssh-server >/dev/null; mkdir -p /etc/ssh/sshd_config.d; echo 'PasswordAuthentication yes' > /etc/ssh/sshd_config.d/60-lab.conf; systemctl restart ssh"),
         ("c1", "set -e; " + prep + f"openssh-client sudo iputils-ping adduser zbar-tools >/dev/null; adduser --disabled-password --gecos '' pracownik >/dev/null; adduser pracownik sudo >/dev/null; echo 'pracownik ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/lab; chmod 440 /etc/sudoers.d/lab; echo '{srv} {HOST}' >> /etc/hosts")))
     if a.ca == "separate":
         lab.sh("ca", f"echo '{srv} {HOST}' >> /etc/hosts")
@@ -156,6 +157,9 @@ def main():
                 n = f"vpnctl-{NEXT}.tar.gz{x}"
                 lab.push("srv", {f"/home/vpnadmin/{n}": ((SRC / "dist" / n).read_bytes(), "vpnadmin", "vpnadmin", 0o644)})
             text = text.replace("NOWA", NEXT)
+        text = text.replace("ADRES_ADMINA", lab.ip("c1"))
+        if "ADRES_CA" in text:
+            text = text.replace("ADRES_CA", lab.ip("ca"))
         role = {"SERWER": "srv", "MASZYNA CA": "ca"}.get(host, "c1")
         user = who if who in ("root", "vpnca") else "vpnadmin" if role == "srv" else "pracownik"
         if text == "sudo reboot":
@@ -183,6 +187,14 @@ def main():
             state["fp"] = re.findall(r"^\s+((?:[0-9a-f]{4} ){15}[0-9a-f]{4})\s*$", out, re.M)[-1]
         if "upgrade vpnctl" in text or "install.py rollback" in text:
             ok = ok and lab.out("srv", "vpnctl --version").split()[-1] == (NEXT if "upgrade" in text else VERSION)
+        if "echo klucz działa" in text or "echo SSH działa" in text:
+            ok = ok and out.rstrip().endswith("działa")
+        if "sshd -T" in text:
+            ok = ok and len(re.findall(r"^\w+ no$", out, re.M)) == 3
+            p = lab.sh("c1", f"su - pracownik -c 'ssh -o BatchMode=yes -o PubkeyAuthentication=no vpnadmin@{HOST} true'", check=False)
+            ok, out = ok and b"Permission denied (publickey)" in p.stderr, out + p.stderr.decode()
+        if "ufw delete allow 22/tcp" in text:
+            ok = ok and "22/tcp                     ALLOW       Anywhere" not in out and lab.ip("c1") in out
         if "stat -c" in text:
             got = {x.split(" ", 2)[2]: tuple(x.split(" ", 2)[:2]) for x in out.splitlines() if re.match(r"\S+:\S+ \d+ /", x)}
             asked = re.findall(r" (/\S+)", text)
@@ -200,6 +212,8 @@ def main():
         if text == "sudo vpnctl sessions":
             os.write(client.fd, b"\x03")
             time.sleep(7)
+        if title.startswith("9.") and "--traffic full" in text:
+            relogin(lab, "klient w trybie full: cały ruch IPv4 idzie przez VPN", "ip route get 9.9.9.9 | grep -q tun && test $(cat /proc/sys/net/ipv4/ip_forward) = 0")
         if title.startswith("10.") and "doctor" in text:  # „Połącz klienta jeszcze raz”
             relogin(lab, "klient łączy się po restarcie serwera, przy włączonej zaporze")
             t = Term(lab, "srv", "vpnadmin", "sudo vpnctl add bolek --device sonda --auth cert")
@@ -216,6 +230,8 @@ def main():
     say(seen == set(table) - skip, "sprawdzono prawa wszystkich ścieżek z tabeli", str(set(table) - skip ^ seen))
     left = lab.sh("srv", "systemctl is-active openvpn-server@vpnctl vpnctl-authd.socket; ss -lun | grep ':1194'", check=False).stdout.decode()
     say("\nactive" not in "\n" + left and "1194" not in left, "po wyłączeniu nic nie nasłuchuje", left)
+    gate = lab.sh("srv", "nft list table inet vpnctl; ls /etc/vpnctl/network.*; cat /proc/sys/net/ipv4/ip_forward", check=False).stdout.decode().split()
+    say(gate == ["0"], "po wyłączeniu nie ma bramy ani przekazywania", str(gate))
     shells = lab.out("srv", "getent passwd vpn-svc vpn-auth; passwd -S vpn-svc; passwd -S vpn-auth")
     say(shells.count("/usr/sbin/nologin") == 2 and len(re.findall(r"^vpn-\w+ L", shells, re.M)) == 2, "konta usług: bez powłoki i z zablokowanym hasłem", shells)
     print(f"zapora ufw w kontenerze: {'aktywna' if state.get('ufw') else 'NIE działa, krok niepotwierdzony'}")
@@ -229,11 +245,11 @@ def pump_quiet(t):
         pass
 
 
-def relogin(lab, what):
+def relogin(lab, what, extra="true"):
     time.sleep(31)  # limit prób modułu TOTP
     t = Term(lab, "c1", "pracownik", "sudo openvpn --config anna-laptop.ovpn")
     ok = t.pump(60, "Initialization Sequence Completed")
-    say(ok and lab.sh("c1", "ping -c2 -W2 10.203.47.1", check=False).returncode == 0, what, t.out)
+    say(ok and lab.sh("c1", "ping -c2 -W2 10.203.47.1 && " + extra, check=False).returncode == 0, what, t.out)
     os.write(t.fd, b"\x03")
     pump_quiet(t)
     time.sleep(6)

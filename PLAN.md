@@ -25,7 +25,7 @@ Zbuduj przenośne narzędzie administratora systemów Ubuntu i Debian do zarząd
 - Przy tworzeniu klienta adres wskazuje administrator albo narzędzie rezerwuje wolny adres na stałe. Zachowuj adres podczas odnowienia, wymiany klucza, zmiany polityki, blokowania i restartu.
 - Obsłuż dodawanie, usuwanie, listowanie, odnowienie, unieważnienie, reset hasła i TOTP, rozłączanie, audyt oraz kontrolę ważności. Zapewnij CLI i menu po polsku.
 - Brak kont powłoki dla pracowników. Bez panelu WWW, dodatkowego publicznego API, Dockera, sieciowej bazy danych i własnych usług na urządzeniach końcowych.
-- Reguł dostępu do firmowego LAN i NAT administrator pilnuje oddzielnie. Instalator nie może ich dodawać, zmieniać ani usuwać. Stałe IP mają być użyteczne przy filtrowaniu w FORWARD przed SNAT.
+- Reguł dostępu do firmowego LAN i NAT administrator pilnuje oddzielnie, **chyba że jawnie włączy bramę vpnctl** (decyzja z 25.12.2026, [ADR-003](docs/ADR-003-siec.md)). Brama używa tylko własnej tablicy nftables `inet vpnctl` i własnych plików, jest odwracalna i nie zmienia cudzych reguł. Stałe IP mają być użyteczne przy filtrowaniu w FORWARD przed SNAT.
 - Priorytetem jest bezpieczeństwo. Brak danych, awaria autoryzacji lub niespójny stan nie może skutkować dopuszczeniem klienta w słabszym trybie.
 
 ### Wspierane systemy
@@ -354,7 +354,7 @@ Codzienna iteracja powinna ograniczać się do test-unit, build, lab-deploy i wy
 ### Instalator serwerowy
 
 - Dostarcz tryby check, install, upgrade, rollback. Instalator jest niezależny od LXC i działa na wspieranych wydaniach Ubuntu i Debiana. Ustal docelowy katalog, np. /opt/vpnctl/releases/<wersja>, i przełącznik current zarządzany przez root. Zweryfikuj archiwum, odrzuć ścieżki bezwzględne, przejścia poza katalog, nieoczekiwane dowiązania i pliki. Przy wdrożeniu poza labem potwierdź autentyczność wydania z zaufanego kanału.
-- Sprawdź stan przed zmianą, wykonaj spójny backup i zapisz manifest własnych plików. Powtórzenie nie nadpisuje lokalnych sekretów, CA, szablonów administratora ani adresów. Nie zastępuj konfiguracji innych instancji, reguł NAT, sysctl, DNS i WireGuard.
+- Sprawdź stan przed zmianą, wykonaj spójny backup i zapisz manifest własnych plików. Powtórzenie nie nadpisuje lokalnych sekretów, CA, szablonów administratora ani adresów. Nie zastępuj konfiguracji innych instancji, cudzych reguł NAT, sysctl, DNS i WireGuard. Wyjątek dla własnej bramy opisuje ADR-003.
 - Migracje przeprowadź na kopii próbnej. Zweryfikuj uprawnienia i działanie usług. Przeładuj tylko potrzebne elementy zainstalowanej instancji. Jeśli zmiana wymaga przerwania VPN, zaznacz to przed wdrożeniem.
 - Wycofuj wersję oprogramowania wraz ze zgodnym schematem. Zachowuj blokady i najnowsze unieważnienia. Przy niepewności co do odwołań odmawiaj dostępu do czasu uzgodnienia stanu z CA. Nigdy nie przywracaj bezwarunkowo starszej CRL lub starego rejestru.
 

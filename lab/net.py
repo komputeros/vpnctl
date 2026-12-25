@@ -297,6 +297,8 @@ def g_off(h):
 def g_no_ipv6():
     il.v("network", "set", "--traffic=full", "--yes")
     lab.sh("c2", "sysctl -qw net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1")
+    r, _, _ = il.connect("c2", "ewa-tel", 'pull-filter ignore "ifconfig-ipv6"\n' + prof["ewa-tel"], {})
+    rec("N19", r["state"] == "connected" and r["ping"], "full bez IPv6 w systemie klienta: działa z pull-filter z instrukcji", r["state"])
     r, _, _ = il.connect("c2", "ewa-tel", prof["ewa-tel"], {})
     print(f"NOTE  N19    klient Linux z całkiem wyłączonym IPv6 w trybie full: {r['state']} {' / '.join(r.get('log_tail', []))[-300:]}")
     lab.sh("c2", "sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0")
@@ -342,5 +344,5 @@ with tempfile.TemporaryDirectory(prefix="vpnctl-net-") as tmp:
         print("BŁĄD ", type(e).__name__, str(e)[:900], flush=True)
     lab.sh("c1", f"ip -6 route del 2000::/3 dev eth0 metric 5; touch $(ls /run/vpnctl-stop-* 2>/dev/null)", check=False)
 n = {s: sum(r["status"] == s for r in il.results) for s in ("PASS", "FAIL")}
-print(f"\n{n}, błędy narzędzia: {len(il.errors)}, czas {time.time() - t_start:.0f} s")
+print(f"\n{n}, błędy narzędzia: {len(il.errors)}, czas {time.time() - t_start:.0f} s", flush=True)
 os._exit(1 if n["FAIL"] or il.errors else 0)
