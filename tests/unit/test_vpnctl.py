@@ -407,6 +407,20 @@ class Life(Base):
         self.assertEqual(self.findings(), ["ccd_default", "ccd_missing", "ccd_unknown", "ip_conflict", "policy_mismatch"])
         self.assertEqual(self.allowed("robert-laptop"), "ccd_invalid")
 
+    def test_file_of_parallel_command(self):
+        """Plik roboczy innego polecenia nie przeszkadza w dodawaniu ani w audycie. Stara resztka po awarii jest widoczna."""
+        tmp = self.p.ccd / ".vpnctl-abc"
+        tmp.symlink_to(self.p.ccd / "znikl")  # jest na liście, a przy czytaniu już go nie ma
+        self.add()
+        self.assertEqual(self.findings(), [])
+        tmp.unlink()
+        tmp.write_bytes(b"\xff")
+        self.add("ewa", "tel")
+        self.assertEqual(self.findings(), [])
+        tmp.write_text("")
+        os.utime(tmp, (0, 0))
+        self.assertEqual(self.findings(), ["ccd_unknown"])
+
     def test_exports_expire(self):
         a = self.add()
         self.assertEqual(self.o.clean_exports()["removed"], [])

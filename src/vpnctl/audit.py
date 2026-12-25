@@ -64,21 +64,18 @@ def check(cfg, paths, reg, ca, system=None):
 
     known = {d["cn"] for d in devs}
     seen = {}
-    for f in sorted(paths.ccd.iterdir()):
-        if f.name == "DEFAULT":
-            add("ccd_default", f.name, "CCD DEFAULT jest niedozwolony.")
-        elif f.name not in known:
-            add("ccd_unknown", f.name, "Plik CCD bez urządzenia w rejestrze.")
     try:
-        addresses = ipam.ccd_addresses(paths.ccd)
-        for f in sorted(paths.ccd.iterdir()):
-            for w in (line.split() for line in f.read_text().splitlines()):
+        for name, text in ipam.ccd_files(paths.ccd):
+            if name == "DEFAULT":
+                add("ccd_default", name, "CCD DEFAULT jest niedozwolony.")
+            elif name not in known:
+                add("ccd_unknown", name, "Plik CCD bez urządzenia w rejestrze.")
+            for w in map(str.split, text.splitlines()):
                 if w[:1] == ["ifconfig-push"] and len(w) > 1:
                     if w[1] in seen:
-                        add("ip_conflict", w[1], f"Ten sam adres w CCD {seen[w[1]]} i {f.name}.")
-                    seen[w[1]] = f.name
-        del addresses
-    except (VpnctlError, OSError, UnicodeDecodeError):
+                        add("ip_conflict", w[1], f"Ten sam adres w CCD {seen[w[1]]} i {name}.")
+                    seen[w[1]] = name
+    except VpnctlError:
         add("ccd_unreadable", "ccd", "Nie można odczytać wszystkich plików CCD.")
     for f in sorted((paths.policy / "devices").iterdir()):
         if f.name.removesuffix(".json") not in known:

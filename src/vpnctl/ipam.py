@@ -1,5 +1,6 @@
 """Stałe adresy IP. Adres raz przydzielony wraca do puli dopiero po jawnym zwolnieniu."""
 import ipaddress
+import time
 
 from . import VpnctlError
 
@@ -20,18 +21,23 @@ def free(cfg, taken):
             yield str(ip)
 
 
-def ccd_addresses(ccd_dir):
-    """Adresy z istniejących plików CCD, także obcych. {ip: nazwa pliku}"""
-    out = {}
+def ccd_files(ccd_dir):
+    """[(nazwa, treść)]. Pomija pliki, które właśnie znikają albo powstają w innym poleceniu vpnctl. Resztki po przerwanej operacji zostawia do sprawdzenia."""
+    out = []
     for f in sorted(ccd_dir.iterdir()):
         try:
-            for line in f.read_text().splitlines():
-                w = line.split()
-                if w[:1] == ["ifconfig-push"] and len(w) > 1:
-                    out[w[1]] = f.name
+            if not (f.name.startswith(".vpnctl-") and time.time() - f.stat().st_mtime < 60):
+                out.append((f.name, f.read_text()))
+        except FileNotFoundError:
+            continue
         except (OSError, UnicodeDecodeError):
             raise VpnctlError(f"Nie można odczytać CCD {f.name}.", 5)
     return out
+
+
+def ccd_addresses(ccd_dir):
+    """Adresy z istniejących plików CCD, także obcych. {ip: nazwa pliku}"""
+    return {w[1]: name for name, text in ccd_files(ccd_dir) for w in map(str.split, text.splitlines()) if w[:1] == ["ifconfig-push"] and len(w) > 1}
 
 
 def choose(cfg, reg, ccd_dir, wanted):
