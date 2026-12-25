@@ -1,52 +1,48 @@
 # vpnctl
 
-Zarządzanie klientami OpenVPN Community: urządzenia ze stałymi adresami, cztery metody logowania, własne ustawienia sieci dla każdego klienta. Polecenia i menu po polsku.
+Prosty sposób na własny VPN w firmie. Dodajesz ludzi, decydujesz, co widzą, i jednym poleceniem odbierasz dostęp. Pod spodem działa zwykły OpenVPN.
 
-- **Logowanie:** certyfikat, a do niego hasło, kod TOTP albo oba.
-- **Ruch:** jeden klient może kierować przez VPN cały ruch, a inny tylko wskazane sieci. Serwer pilnuje tego w zaporze i przekazuje klientom DNS.
-- **CA:** na osobnej maszynie (zalecane) albo na serwerze VPN.
-- **Zmiany:** blokada, zgubiony laptop, nowy telefon czy odejście pracownika to jedno polecenie i działa od razu.
+## Zacznij tutaj
 
-**Wersja 0.6.0, sprawdzona w kontenerach** z Debianem 13, Ubuntu 24.04 i 26.04. Nadaje się do prób i pilotażu. Aplikacji OpenVPN Connect i pracy na prawdziwym serwerze jeszcze nie sprawdzono, szczegóły są w [stanie prac](docs/STATUS.md).
+### 👉 [Start](docs/START.md)
 
-## Od czego zacząć
+Wybierasz wariant i dostajesz jedną instrukcję, od czystego serwera do pierwszej osoby w VPN. Resztę czytaj dopiero, gdy będzie potrzebna.
 
-| Kim jesteś | Czytaj |
-|---|---|
-| Chcesz tylko wypróbować | [Laboratorium LXD](docs/SRODOWISKO.md#laboratorium-lxd), około 10 minut |
-| Wdrażasz na serwerze | [Przygotowanie środowiska](docs/SRODOWISKO.md), potem [wdrożenie krok po kroku](docs/WDROZENIE.md) |
-| Zarządzasz użytkownikami | [Przykłady](docs/PRZYKLADY.md), a w razie kłopotów [rozwiązywanie problemów](docs/PROBLEMY.md) |
-| Łączysz się z VPN jako pracownik | [Instrukcja dla użytkownika](docs/UZYTKOWNIK.md) |
-| Oceniasz bezpieczeństwo | [Architektura i model zagrożeń](docs/ARCHITEKTURA.md) |
-| Zmieniasz kod | [Architektura](docs/ARCHITEKTURA.md), potem [rozwój i testy](docs/ROZWOJ.md) |
+## Na co dzień
 
-## Wszystkie dokumenty
-
-**Część użytkowa**
-
-- [Przygotowanie środowiska](docs/SRODOWISKO.md): serwer, maszyna CA, komputery, laboratorium
-- [Wdrożenie](docs/WDROZENIE.md): od czystego systemu do pierwszego klienta, kopia, aktualizacja, odtworzenie
-- [Przykłady](docs/PRZYKLADY.md): od potrzeby do wyniku
-- [Polecenia, menu i ustawienia](docs/POLECENIA.md): pełny spis
-- [Rozwiązywanie problemów](docs/PROBLEMY.md): objawy, komunikaty i kody
-- [Instrukcja dla użytkownika VPN](docs/UZYTKOWNIK.md): do wysłania pracownikom
-
-**Część techniczna**
-
-- [Architektura](docs/ARCHITEKTURA.md): składniki, przebiegi, baza, zapora, model zagrożeń
-- Decyzje: [logowanie](docs/ADR-001-auth.md), [CA, TOTP i wydania](docs/ADR-002-ca-i-wydania.md), [sieć](docs/ADR-003-siec.md)
-- [Rozwój i testy](docs/ROZWOJ.md)
-- [Stan prac i wyniki testów](docs/STATUS.md)
-- [Pierwotny plan](PLAN.md)
-
-## Najkrótszy przykład
-
-Na działającym serwerze, z konta administratora:
+Otwórz menu na serwerze:
 
 ```bash
-sudo vpnctl add anna --device laptop --auth cert-pass-totp --traffic full
-sudo vpnctl add piotr --device laptop --auth cert-pass-totp --routes 10.20.5.0/24
-sudo vpnctl list
+sudo vpnctl menu
 ```
 
-Anna ma cały ruch przez VPN, a Piotr tylko sieć `10.20.5.0/24`. To samo zrobisz w menu: `sudo vpnctl menu`.
+Albo wpisz polecenie:
+
+```bash
+# kto ma dostęp
+sudo vpnctl list
+
+# kto jest teraz połączony
+sudo vpnctl sessions
+
+# zgubiony laptop
+sudo vpnctl rekey anna-laptop --lost
+
+# pracownik odszedł
+sudo vpnctl user remove anna
+```
+
+## Szukasz czegoś konkretnego?
+
+- **Jak zrobić…** [Przykłady](docs/PRZYKLADY.md)
+- **Coś nie działa:** [Rozwiązywanie problemów](docs/PROBLEMY.md)
+- **Instrukcja dla pracownika:** [Jak się połączyć](docs/UZYTKOWNIK.md)
+- **Szczegóły wdrożenia:** kopie, aktualizacje, uprawnienia: [Wdrożenie](docs/WDROZENIE.md)
+- **Wszystkie polecenia:** [Spis](docs/POLECENIA.md)
+- **Jak to działa w środku:** [Architektura](docs/ARCHITEKTURA.md)
+- **Próba bez serwera, na jednym komputerze:** [Laboratorium](docs/SRODOWISKO.md#laboratorium-lxd)
+- **Dla programisty:** [Rozwój i testy](docs/ROZWOJ.md), [stan prac](docs/STATUS.md)
+
+## Czy to gotowe?
+
+Do prób i małego pilotażu tak. Wersja 0.6.0 przeszła testy na Ubuntu 24.04, Ubuntu 26.04 i Debianie 13, ale tylko w kontenerach. Aplikacji OpenVPN Connect i pracy na prawdziwym serwerze jeszcze nie sprawdziliśmy.

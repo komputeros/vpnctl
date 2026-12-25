@@ -1,5 +1,9 @@
 # Wdrożenie vpnctl na serwerze
 
+> **Instalujesz pierwszy raz?** Zacznij od [Startu](START.md). Są tam dwie krótkie, osobne instrukcje. Ta strona to pełny opis ze szczegółami: kopie, aktualizacje, uprawnienia.
+>
+> **Konta:** `vpnadmin` i `vpnca` to tylko przykładowe nazwy. Jeśli masz już konto z `sudo`, używaj go i nie zakładaj nowych.
+
 Od czystej instalacji Debiana 13 albo Ubuntu 24.04 do pierwszego połączonego klienta. Polecenia wykonuj po kolei. Przed każdym blokiem podano maszynę i konto. Bloki z dopiskiem „wariant osobny” albo „wariant lokalny” dotyczą tylko tego wariantu.
 
 ## Zanim wdrożysz
