@@ -149,6 +149,12 @@ Program widzi reguły nftables, także te dodane przez ufw, firewalld i zwykłe 
 - **`management … unix`:** sterowanie przez plik na serwerze, tylko dla roota. Nie ma portu w sieci.
 - **`script-security 2`:** potrzebne, żeby uruchomić sprawdzanie logowania.
 
+### Reszta pliku
+
+- **`ca`, `cert`, `key`, `client-config-dir`, `tmp-dir`:** gdzie leżą [pliki](PLIKI.md).
+- **`push "route …"`:** wspólne sieci firmowe wysyłane klientom.
+- **`status`, `verb 3`:** lista połączonych i zwykły poziom dziennika.
+
 ### Czego celowo nie ma
 
 - **`client-to-client`:** ludzie w VPN nie widzą się nawzajem.
