@@ -21,7 +21,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "vpnctl-lab"
 BASE = ("srv", "c1", "c2")
-ROLES = (*BASE, "ca")  # ca: osobna maszyna CA, tworzona tylko na potrzeby lab-i3 i lab-guide
+ROLES = (*BASE, "c3", "ca")  # c3: trzeci klient dla lab-net; ca: osobna maszyna CA dla lab-i3 i lab-guide
 NET = "10.203.47"
 SERVER_CN = "vpnctl-lab-server"
 PACKAGES = {
