@@ -1,6 +1,6 @@
 # Stan prac
 
-Data: 25.12.2026. Gotowe: laboratorium, logowanie, rejestr, polecenia i menu, CA w dwóch wariantach, TOTP dla osób zdalnych, alarmy oraz podpisane wydania z aktualizacją i wycofaniem (L0–L2, I1–I3, większość I4 i I5). [Instrukcja wdrożenia](WDROZENIE.md) obejmuje oba warianty CA. Wszystko sprawdzono w kontenerach, nie na docelowym serwerze.
+Data: 25.12.2026. Gotowe: laboratorium, logowanie, rejestr, polecenia i menu, CA w dwóch wariantach, TOTP dla osób zdalnych, alarmy, podpisane wydania z aktualizacją i wycofaniem (L0–L2, I1–I3, większość I4 i I5) oraz DNS dla klientów i cały ruch przez VPN. [Instrukcja wdrożenia](WDROZENIE.md) obejmuje oba warianty CA. Wszystko sprawdzono w kontenerach, nie na docelowym serwerze.
 
 ## Środowisko
 
@@ -17,21 +17,20 @@ Lab e5d914 (Ubuntu 24.04) ma nadal wersję 0.3.0 i jest do prób ręcznych.
 
 ## Wyniki końcowe
 
-Kod: commit `d6fe8a4`, vpnctl 0.4.0. Późniejsze commity zmieniają tylko jeden test jednostkowy i dokumentację.
+Kod: commit `5df919b`, vpnctl 0.5.0. Późniejszy commit zmienia tylko ten plik.
 
 | Testy | Ubuntu 24.04 | Ubuntu 26.04 | Debian 13 |
 |---|---|---|---|
-| Jednostkowe, na hoście | 63 z 63 | – | – |
+| Jednostkowe, na hoście | 72 z 72 | – | – |
 | L1: tunel, stały IP, odmowy | 7 z 7 | 7 z 7 | 7 z 7 |
 | Logowanie, z tokenami i bez (`make lab-auth`) | 2 × 88 z 88 | 2 × 88 z 88 | 2 × 88 z 88 |
 | CA na serwerze, polecenia i menu (`make lab-i2`) | 89 z 89 | 89 z 89 | 89 z 89 |
 | Osobna CA, TOTP z pliku, alarmy, aktualizacja (`make lab-i3`) | 53 z 53 | 53 z 53 | 53 z 53 |
+| DNS, cały ruch, NAT, izolacja (`make lab-net`) | 33 z 33 | 35 z 35 | 33 z 33 |
 | Ważność logowania i A10 (`make lab-token`) | 12 z 12 | 12 z 12 | 12 z 12 |
 | M01: wpływ logowań na inną sesję | PASS | PASS | PASS |
-| Instrukcja, osobna CA | 51 z 51 | NOT RUN | 51 z 51 |
-| Instrukcja, CA na serwerze | 41 z 41 | NOT RUN | 41 z 41 |
-
-W pierwszym przebiegu kompletu jeden test jednostkowy zakończył się błędem z powodu literówki w samym teście. Po poprawce cały zestaw jednostkowy przeszedł.
+| Instrukcja, osobna CA | 64 z 64 | NOT RUN | 64 z 64 |
+| Instrukcja, CA na serwerze | 51 z 51 | NOT RUN | 51 z 51 |
 
 | Scenariusz planu | Wynik | Co sprawdzono |
 |---|---|---|
@@ -40,17 +39,25 @@ W pierwszym przebiegu kompletu jeden test jednostkowy zakończył się błędem 
 | P03 | PASS | Usuwanie po terminie, brak kopii kluczy klienta po przerwanym wydaniu |
 | P04 | PASS | Blokada konta z dwiema sesjami |
 | S03 | PASS | SIGKILL w trakcie dodawania i importu, także przerwana aktualizacja |
-| S06 | PASS | Instalacja, aktualizacja, wycofanie, zepsute wydanie, zły podpis. Blokady i unieważnienia zostają |
+| S06 | PASS | Instalacja, aktualizacja, wycofanie, zepsute wydanie, zły podpis. Blokady i unieważnienia zostają. Także prawdziwe 0.4.0 → 0.5.0 → 0.4.0 |
 | S07 | PASS | Logowanie przy wyłączonej maszynie CA, z zainstalowanego wydania. Komputera administratora nie wyłączano, bo steruje testem |
 | S01, S05 | częściowo | Konta usług, zwykły użytkownik i grupa monitoringu; dziennik, argv, środowisko, baza i pliki |
 
-**NOT RUN:** S08, klient na hoście, OpenVPN Connect na Windows, Androidzie i iOS, IPv6, serwer poza kontenerem, próba odtworzenia ze starszej kopii, przejście z CA lokalnej na osobną (krok 14 instrukcji jest tylko opisany).
+### Sieć (0.5.0)
 
-### Błędy znalezione i naprawione w tym etapie
+Firmę i internet udaje przestrzeń sieciowa w kontenerze serwera, bez trasy do podsieci VPN. Sprawdzono z prawdziwymi klientami:
 
-- Instalator tworzył `/usr/local/libexec` z prawami 700. Na czystym Ubuntu 24.04 każde logowanie było odrzucane. `doctor` teraz to sprawdza.
-- Po przerwaniu wydania w chwili przełączenia nowy certyfikat trafiał na listę do unieważnienia.
-- Po zabitym imporcie lub aktualizacji zostawały katalogi robocze.
+- DNS, domena i trasy docierają do klienta z niezmienionym profilem. OpenVPN 2.7 sam ustawia DNS w systemie, 2.6 z terminala nie.
+- W trybie full cały ruch IPv4 idzie przez serwer. IPv6, który wcześniej działał poza VPN, jest zatrzymany. Powrót do split przywraca oba.
+- Klienci nie widzą siebie nawzajem. Inna sieć prywatna i 169.254.169.254 są zablokowane. Połączenia do samego serwera działają.
+- Brama wraca po restarcie serwera i po przeładowaniu `nftables.service`. Z ufw działa po poleceniu, które podaje `doctor`.
+- Wyłączenie usuwa tablicę, pliki i przekazywanie, a cudze reguły zostają bez zmian. Przekazywanie włączone wcześniej przez kogoś innego też zostaje.
+- Internet przez VPN z włączonym ufw potwierdziła też próba instrukcji, z prawdziwym adresem w internecie.
+
+Ograniczenie: klient Linux z całkiem wyłączonym IPv6 nie połączy się w trybie full bez wiersza `pull-filter` z instrukcji. Wykrywanie blokady Dockera sprawdzono tylko w testach jednostkowych.
+
+**NOT RUN:** S08, klient na hoście, OpenVPN Connect na Windows, Androidzie i iOS (w tym DNS i blokada IPv6), IPv6 do serwera, serwer poza kontenerem, Docker i WireGuard obok bramy, próba odtworzenia ze starszej kopii, przejście z CA lokalnej na osobną (krok 14 instrukcji jest tylko opisany).
+
 ## Rozbicie testów logowania (L0–L2)
 
 Rozbicie testów logowania. Wyniki są jednakowe na wszystkich trzech systemach. L0 pochodzi z wcześniejszego etapu:
@@ -89,6 +96,7 @@ make lab-reneg ID=<id>              # pomiar renegocjacji
 make lab-i2 ID=<id>                 # vpnctl z CA na serwerze i prawdziwym klientem, około 8 min
 make lab-token ID=<id>              # ważność tokenu i A10, około 10 min
 make lab-i3 ID=<id>                 # osobna CA, TOTP z pliku, alarmy, aktualizacja, około 6 min
+make lab-net ID=<id>                # DNS, cały ruch, NAT, izolacja, ufw, aktualizacja z 0.4.0, około 4 min
 make lab-guide IMAGE=images:debian/13 CA=separate  # dosłowna próba instrukcji, CA=separate albo local, około 7 min
 make lab-stop ID=<id>
 make lab-destroy ID=<id>            # tylko własne kontenery, po sprawdzeniu oznaczenia
