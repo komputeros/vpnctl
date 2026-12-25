@@ -4,14 +4,14 @@ Od czystej instalacji Debiana 13 albo Ubuntu 24.04 do pierwszego połączonego k
 
 ## Zanim wdrożysz
 
-vpnctl 0.5.0 przeszedł testy w kontenerach. Zacznij od pilotażu z kilkoma osobami. Nie sprawdzono jeszcze:
+vpnctl 0.6.0 przeszedł testy w kontenerach. Zacznij od pilotażu z kilkoma osobami. Nie sprawdzono jeszcze:
 
 - **Aplikacji OpenVPN Connect** na Windows, Androidzie i iOS. Testowano tylko klienta OpenVPN na Linuksie.
 - **Pracy poza kontenerem:** prawdziwego routera i zapory dostawcy, startu fizycznej maszyny, dużej liczby klientów, IPv6.
 
 vpnctl niczego nie wysyła: ani profili, ani kodów, ani powiadomień.
 
-Aktualizacja z 0.4.0 niczego nie zmienia w działaniu sieci. Nowe funkcje z kroku 9 włączasz sam.
+Aktualizacja z 0.4.0 niczego nie zmienia w działaniu sieci. Nowe funkcje z kroku 9 włączasz sam. Po aktualizacji z 0.5.0 ustawienia zostają, ale zapora pilnuje już każdego urządzenia osobno: klient `split` nie wyjdzie do internetu przez serwer, nawet z ręcznie dodaną trasą.
 
 ## Wybierz miejsce CA
 
