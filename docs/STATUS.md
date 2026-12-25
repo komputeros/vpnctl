@@ -17,21 +17,22 @@ Lab e5d914 (Ubuntu 24.04) ma nadal wersję 0.3.0 i jest do prób ręcznych.
 
 ## Wyniki końcowe
 
-Kod: commit `b963d8d`, vpnctl 0.6.0. Późniejsze commity nie zmieniają programu, tylko dokumentację i jej próby. Wiersze o dokumentacji pochodzą z ostatniej wersji dokumentów.
+vpnctl 0.6.1. Wiersze bez dopisku sprawdzono na 0.6.1, pozostałe na 0.6.0 (commit `b963d8d`) i nie były powtarzane, bo 0.6.1 nie zmienia logowania. Sieć, firewalld i Docker, osobną CA na Debianie i pierwszy Start sprawdzono na commicie `748679b`. Potem w programie zmieniło się tylko czytanie plików CCD przy dwóch poleceniach naraz; na tej wersji przeszły testy jednostkowe, polecenia na trzech systemach, osobna CA na obu Ubuntu i drugi Start.
 
 | Testy | Ubuntu 24.04 | Ubuntu 26.04 | Debian 13 |
 |---|---|---|---|
-| Jednostkowe, na hoście | 85 z 85 | – | – |
-| L1: tunel, stały IP, odmowy | 7 z 7 | 7 z 7 | 7 z 7 |
-| Logowanie, z tokenami i bez (`make lab-auth`) | 2 × 88 z 88 | 2 × 88 z 88 | 2 × 88 z 88 |
+| Jednostkowe, na hoście | 92 z 92 | – | – |
+| L1: tunel, stały IP, odmowy (0.6.0) | 7 z 7 | 7 z 7 | 7 z 7 |
+| Logowanie, z tokenami i bez (`make lab-auth`, 0.6.0) | 2 × 88 z 88 | 2 × 88 z 88 | 2 × 88 z 88 |
 | CA na serwerze, polecenia i menu (`make lab-i2`) | 89 z 89 | 89 z 89 | 89 z 89 |
-| Osobna CA, TOTP z pliku, alarmy, aktualizacja (`make lab-i3`) | 53 z 53 | 53 z 53 | 53 z 53 |
-| Sieć wspólna i osobna dla urządzeń (`make lab-net`) | 54 z 54 | 56 z 56 | 54 z 54 |
-| Ważność logowania i A10 (`make lab-token`) | 12 z 12 | 12 z 12 (powtórka) | 12 z 12 |
-| M01: wpływ logowań na inną sesję | PASS | PASS | PASS |
-| Przykłady z dokumentacji (`make lab-examples`) | 50 z 50 | NOT RUN | NOT RUN |
-| Start: jeden serwer, potem przejście na osobną CA | 84 z 84 | NOT RUN | 84 z 84 |
-| Start: osobna CA, potem przejście na jeden serwer | 101 z 101 | NOT RUN | 101 z 101 |
+| Osobna CA, TOTP z pliku, alarmy, aktualizacja (`make lab-i3`) | 54 z 54 | 54 z 54 | 54 z 54 |
+| Sieć wspólna i osobna dla urządzeń (`make lab-net`) | 73 z 73 | 75 z 75 | 73 z 73 |
+| firewalld i Docker na serwerze (`lab/net.py --part zapory`) | 11 z 11 | 11 z 11 | 11 z 11 |
+| Ważność logowania i A10 (`make lab-token`, 0.6.0) | 12 z 12 | 12 z 12 (powtórka) | 12 z 12 |
+| M01: wpływ logowań na inną sesję (0.6.0) | PASS | PASS | PASS |
+| Przykłady z dokumentacji (`make lab-examples`, 0.6.0) | 50 z 50 | NOT RUN | NOT RUN |
+| Start: jeden serwer, potem przejście na osobną CA (Debian: 0.6.0) | 84 z 84 | NOT RUN | 84 z 84 |
+| Start: osobna CA, potem przejście na jeden serwer (Debian: 0.6.0) | 101 z 101 | NOT RUN | 101 z 101 |
 
 Na Ubuntu 26.04 A10 w pierwszym przebiegu nie przeszedł (11 z 12), bo test sprawdzał wynik przed powrotem klienta. Po poprawieniu testu, bez zmiany programu, wynik to 12 z 12.
 
@@ -42,7 +43,7 @@ Na Ubuntu 26.04 A10 w pierwszym przebiegu nie przeszedł (11 z 12), bo test spra
 | P03 | PASS | Usuwanie po terminie, brak kopii kluczy klienta po przerwanym wydaniu |
 | P04 | PASS | Blokada konta z dwiema sesjami |
 | S03 | PASS | SIGKILL w trakcie dodawania i importu, także przerwana aktualizacja |
-| S06 | PASS | Instalacja, aktualizacja, wycofanie, zepsute wydanie, zły podpis. Blokady i unieważnienia zostają. Także prawdziwe 0.4.0 → 0.6.0 → 0.4.0 i 0.5.0 → 0.6.0 → 0.5.0 |
+| S06 | PASS | Instalacja, aktualizacja, wycofanie, zepsute wydanie, zły podpis. Blokady i unieważnienia zostają. Także prawdziwe 0.4.0 → 0.6.0 → 0.4.0 i 0.5.0 → 0.6.0 → 0.5.0, a przy cudzej maskaradzie 0.6.0 → 0.6.1 → 0.6.0 |
 | S07 | PASS | Logowanie przy wyłączonej maszynie CA, z zainstalowanego wydania. Komputera administratora nie wyłączano, bo steruje testem |
 | S01, S05 | częściowo | Konta usług, zwykły użytkownik i grupa monitoringu; dziennik, argv, środowisko, baza i pliki |
 
@@ -69,9 +70,18 @@ Trzy połączone naraz prawdziwe klienty: pierwszy split z siecią A, drugi full
 - Po restarcie serwera wszystko działa tak samo. Aktualizacja z 0.5.0 nie zmienia plików i nie przerywa sesji.
 - W 0.5.0 klient split z ręczną trasą wychodził do internetu, gdy ktokolwiek miał full. Test potwierdził to na 0.5.0, a w 0.6.0 jest to zablokowane.
 
-Ograniczenie: klient Linux z całkiem wyłączonym IPv6 nie połączy się w trybie full bez wiersza `pull-filter` z instrukcji. Wykrywanie blokady Dockera sprawdzono tylko w testach jednostkowych.
+### Cudza maskarada i zapory (0.6.1)
 
-**NOT RUN:** S08, klient na hoście, OpenVPN Connect na Windows, Androidzie i iOS (w tym DNS i blokada IPv6), IPv6 do serwera, serwer poza kontenerem, Docker i WireGuard obok bramy, próba odtworzenia ze starszej kopii, odtworzenie na innym serwerze.
+- Istniejąca maskarada z `iptables`, nft, ufw albo firewalld: vpnctl nie dodaje drugiej i nie zmienia cudzych reguł. Reguła tylko dla Dockera, innego interfejsu albo samego TCP się nie liczy.
+- Cudza reguła znika: `doctor` pokazuje `BŁĄD`, a `network apply` dodaje własną. Gdy tamta wraca, własna znika. Restart serwera niczego nie psuje.
+- Blokada firewalld daje `UWAGA` i nie cofa aktualizacji. Po poleceniach z `doctor` klient dociera do firmy, także po restarcie.
+- Z prawdziwym Dockerem klient dociera do firmy po poleceniach z `doctor`. Wyłączenie bramy zostawia przekazywanie, którego Docker potrzebuje.
+- Na Ubuntu 24.04 z cloud-init firewalld czasem nie wstaje po restarcie, także przy wyłączonych usługach vpnctl. Próbę firewalld robiono tam z wyłączonym cloud-init.
+- Polecenia vpnctl czekają na siebie do 30 s. Przy sześciu ciągach poleceń naraz jedno czasem się nie doczekało i zakończyło komunikatem „Trwa inna operacja”. Próby używają teraz trzech ciągów.
+
+Ograniczenie: klient Linux z całkiem wyłączonym IPv6 nie połączy się w trybie full bez wiersza `pull-filter` z instrukcji.
+
+**NOT RUN:** S08, klient na hoście, OpenVPN Connect na Windows, Androidzie i iOS (w tym DNS i blokada IPv6), IPv6 do serwera, serwer poza kontenerem, WireGuard obok bramy, próba odtworzenia ze starszej kopii, odtworzenie na innym serwerze.
 
 ## Rozbicie testów logowania (L0–L2)
 
