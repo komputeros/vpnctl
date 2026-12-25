@@ -676,6 +676,8 @@ def no_firewalld():
 
 def g_firewalld():
     no_firewalld()  # po przerwanym przebiegu zostałaby stara zgoda
+    # Ubuntu 24.04: cloud-init i firewalld czekają na siebie przy starcie, a systemd pomija losowo jedno z nich, także bez vpnctl
+    lab.sh("srv", "[ ! -d /etc/cloud ] || touch /etc/cloud/cloud-init.disabled")
     go = fresh_start(PREV_VERSION, f"--route {LAN}")
     if not package_in("firewalld"):
         print("NOTE  F03    firewalld się nie instaluje, NOT RUN")

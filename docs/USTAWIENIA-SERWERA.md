@@ -94,6 +94,8 @@ sudo firewall-cmd --permanent --zone=vpnctl \
 
 Kto dokąd ma dostęp, nadal pilnuje vpnctl. Otwórz też port VPN: `sudo firewall-cmd --permanent --add-port=1194/udp`, a potem jeszcze raz `--reload`.
 
+⚠️ **Ubuntu 24.04 z cloud-init:** po restarcie firewalld czasem w ogóle nie wstaje, także bez vpnctl. Po każdym restarcie sprawdź: `systemctl is-active firewalld`. W próbach pomogło wyłączenie cloud-init: `sudo touch /etc/cloud/cloud-init.disabled`. Zrób to tylko, gdy serwer już go nie potrzebuje.
+
 **Minus maskarady:** w dziennikach firmowych serwerów widać adres serwera VPN, a nie konkretnej osoby.
 
 ### Wolę zrobić NAT sam
