@@ -483,7 +483,7 @@ def second():
 
 def doctor(part="przekazywanie", code=None):
     """(kod wyjścia, wiersz z doctor) tak, jak widzi je administrator."""
-    p = lab.sh("srv", "vpnctl doctor", check=False)
+    p = lab.sh("srv", "vpnctl doctor 2>&1", check=False)
     line = next((x for x in p.stdout.decode().splitlines() if part in x), "")
     print(f"      doctor, kod {p.returncode}: {line}", flush=True)
     return p.returncode, line
